@@ -1,0 +1,13 @@
+# Data never goes to GitHub (size + dataset terms)
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+kaggle.json
+.env
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+models/
+mlruns/
