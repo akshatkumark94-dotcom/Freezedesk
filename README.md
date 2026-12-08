@@ -30,7 +30,7 @@ Data files stay local and are git-ignored.
 ## Run the model
 ```bash
 # Windows cmd: set PYTHONPATH=src     |  Mac/Linux: export PYTHONPATH=src
-python -m freezedesk.build_features data/raw --memory 4GB   # add --extra for cash/balance/IP signals
+python -m freezedesk.build_features data/raw --memory 3GB   # add --extra for cash/balance/IP signals
 python -m freezedesk.train data/raw
 ```
 Outputs: `reports/metrics.json` (time split + random split, XGBoost vs LightGBM,
