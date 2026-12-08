@@ -10,9 +10,10 @@ TX = {
     "account": "account_id",
     "counterparty": "counterparty_id",
     "amount": "amount",
-    "time": "txn_timestamp",
-    "direction": "txn_type",       # credit / debit
-    "channel": "channel",          # UPI, IMPS, ATM, cash ...
+    "time": "transaction_timestamp",
+    "direction": "txn_type",       # C / D (confirmed)
+    "channel": "channel",          # UPC, UPD, CHQ ... (codes being mapped)
+    "mcc": "mcc_code",
 }
 CREDIT_VALUES = {"C", "CR", "CREDIT"}
 CASH_CHANNELS = {"ATM", "CASH", "CASH_WITHDRAWAL"}
