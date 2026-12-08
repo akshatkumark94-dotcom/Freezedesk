@@ -22,12 +22,26 @@ PR-AUC 0.732; HeteroGraphSAGE PR-AUC 0.815; RelGNN PR-AUC 0.860.
 ## Get the data
 ```bash
 pip install -r requirements.txt
-# put kaggle.json in ~/.kaggle/ (never commit it)
 kaggle datasets download -d abhyudayrbih/rbih-nfpc-phase-2 -p data/raw --unzip
-PYTHONPATH=src python -m freezedesk.inspect_data data/raw
+python -m freezedesk.inspect_data data/raw      # with PYTHONPATH=src
 ```
-Data files stay local and are git-ignored. Check the dataset's terms on Kaggle
-before sharing anything derived from it.
+Data files stay local and are git-ignored.
+
+## Run the model
+```bash
+# Windows cmd: set PYTHONPATH=src     |  Mac/Linux: export PYTHONPATH=src
+python -m freezedesk.build_features data/raw --memory 4GB   # add --extra for cash/balance/IP signals
+python -m freezedesk.train data/raw
+```
+Outputs: `reports/metrics.json` (time split + random split, XGBoost vs LightGBM,
+innocent accounts held, fairness by gender and rural branch),
+`reports/shap_importance.csv`, `models/xgb_time_split.json`.
+
+## Leakage and privacy rules
+- Never used as features: `account_status`, `freeze_date`, `unfreeze_date`,
+  `mule_flag_date`, `alert_reason`, `flagged_by_branch` (written after an investigation).
+- Not used: name, phone, address. Gender is kept only for the fairness check.
+- The alert threshold is chosen on validation data from the training set, not the test set.
 
 ## Layout
 ```
