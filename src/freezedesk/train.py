@@ -17,7 +17,6 @@ from pathlib import Path
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
-import shap
 import xgboost as xgb
 from sklearn.metrics import (average_precision_score, precision_recall_curve,
                              roc_auc_score)
@@ -134,16 +133,18 @@ def main(raw="data/raw"):
     tr, te = train_test_split(df.index, test_size=0.2, stratify=df["is_mule"], random_state=SEED)
     res_rand, _, _ = run_split("random stratified 80/20", df, tr, te)
 
-    sv = shap.TreeExplainer(model).shap_values(Xte)
-    imp = (pd.Series(np.abs(sv).mean(0), index=Xte.columns)
-           .sort_values(ascending=False).rename("mean_abs_shap"))
-    imp.to_csv(REPORTS / "shap_importance.csv")
-    print("\nTop 15 signals (mean |SHAP|):\n" + imp.head(15).to_string())
-
     report = {"time_split": res_time, "random_split": res_rand, "published_baselines": PUBLISHED}
     (REPORTS / "metrics.json").write_text(json.dumps(report, indent=2))
     Path("models").mkdir(exist_ok=True)
     model.save_model("models/xgb_time_split.json")
+
+    # SHAP values from XGBoost itself (avoids shap/xgboost version clashes)
+    contrib = model.get_booster().predict(
+        xgb.DMatrix(Xte, enable_categorical=True), pred_contribs=True)[:, :-1]
+    imp = (pd.Series(np.abs(contrib).mean(0), index=Xte.columns)
+           .sort_values(ascending=False).rename("mean_abs_shap"))
+    imp.to_csv(REPORTS / "shap_importance.csv")
+    print("\nTop 15 signals (mean |SHAP|):\n" + imp.head(15).to_string())
 
     unl = pd.read_parquet(raw / "test_accounts.parquet")
     f = pd.read_parquet(FEATS)
