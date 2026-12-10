@@ -217,8 +217,8 @@ def bucket_features(con, parts, buckets, extra):
             g AS (SELECT aid, d, n, date_diff('day', LAG(d) OVER (PARTITION BY aid ORDER BY d), d) AS gap FROM d),
             r AS (SELECT aid, MAX(gap) AS max_gap_days, ARG_MAX(d, gap) AS react_d FROM g GROUP BY aid),
             m AS (SELECT t.aid,
-                         AVG(ABS(LN((t.amount + 1) / (r2.mcc_med + 1)))) AS mcc_amount_dev,
-                         AVG((t.amount > 10 * r2.mcc_med)::INT) AS mcc_amount_outlier_share
+                         AVG(ABS(LN((ABS(t.amount) + 1) / (ABS(r2.mcc_med) + 1)))) AS mcc_amount_dev,
+                         AVG((ABS(t.amount) > 10 * ABS(r2.mcc_med))::INT) AS mcc_amount_outlier_share
                   FROM {src} t JOIN mccref r2 USING (mcc) GROUP BY t.aid),
             sal AS (SELECT aid,
                            SUM(CASE WHEN months >= 3 THEN amt ELSE 0 END) / NULLIF(SUM(amt), 0) AS regular_credit_share,
