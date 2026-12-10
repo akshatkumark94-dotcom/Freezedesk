@@ -69,9 +69,12 @@ def fit_models(Xtr, ytr, Xva, yva):
     xm.fit(Xtr, ytr, eval_set=[(Xva, yva)], verbose=False)
     lm = lgb.LGBMClassifier(n_estimators=2000, learning_rate=0.03, num_leaves=63,
                             subsample=0.8, subsample_freq=1, colsample_bytree=0.7,
-                            scale_pos_weight=spw, random_state=SEED, n_jobs=-1, verbose=-1)
-    lm.fit(Xtr, ytr, eval_set=[(Xva, yva)], eval_metric="average_precision",
-           callbacks=[lgb.early_stopping(100, verbose=False)])
+                            scale_pos_weight=spw, metric="average_precision",
+                            random_state=SEED, n_jobs=-1, verbose=-1)
+    # early stopping must watch PR-AUC; LightGBM's default (log loss) stops far too early
+    # when scale_pos_weight is used
+    lm.fit(Xtr, ytr, eval_set=[(Xva, yva)],
+           callbacks=[lgb.early_stopping(100, first_metric_only=True, verbose=False)])
     return {"xgboost": xm, "lightgbm": lm}
 
 
@@ -115,13 +118,17 @@ def run_split(name, df, tr_idx, te_idx):
     tr_, va = train_test_split(tr, test_size=0.15, stratify=tr["is_mule"], random_state=SEED)
     models = fit_models(tr_[cols], tr_["is_mule"], va[cols], va["is_mule"])
     out, y = {}, te["is_mule"].to_numpy()
-    for mname, m in models.items():
-        thr = pick_threshold(va["is_mule"], m.predict_proba(va[cols])[:, 1])
-        p = m.predict_proba(te[cols])[:, 1]
+    pv = {k: m.predict_proba(va[cols])[:, 1] for k, m in models.items()}
+    pt = {k: m.predict_proba(te[cols])[:, 1] for k, m in models.items()}
+    pv["ensemble"] = (pv["xgboost"] + pv["lightgbm"]) / 2     # simple average of both models
+    pt["ensemble"] = (pt["xgboost"] + pt["lightgbm"]) / 2
+    for mname in pv:
+        thr = pick_threshold(va["is_mule"], pv[mname])
+        p = pt[mname]
         out[mname] = evaluate(y, p, thr)
         if mname == "xgboost":
             out[mname]["fairness"] = fairness(te, y, p, thr)
-            best = m
+            best = models[mname]
     print(f"\n[{name}]")
     print(pd.DataFrame({k: {kk: vv for kk, vv in v.items() if kk != "fairness"}
                         for k, v in out.items()}).to_string())
