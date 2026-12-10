@@ -1,6 +1,9 @@
 """Train and test the mule-account model (FreezeDesk Involvement Score).
 
-Usage:  python -m freezedesk.train data/raw
+Usage:
+    python -m freezedesk.train data/raw
+    python -m freezedesk.train data/raw --features data/processed/features_v2.parquet --tag v2
+    python -m freezedesk.train data/raw --features data/processed/features_v2.parquet --tag v2_noextra --drop-extra
 
 Reads data/processed/features.parquet (from build_features) and
 data/raw/train_labels.parquet. test_accounts.parquet has no public labels,
@@ -10,8 +13,8 @@ so we test on held-out labelled accounts, two ways:
 The alert threshold is picked on a validation slice of the TRAINING data,
 never on the test data.
 """
+import argparse
 import json
-import sys
 from pathlib import Path
 
 import lightgbm as lgb
@@ -30,8 +33,13 @@ PUBLISHED = {"XGBoost (arXiv 2610.21314)": {"roc_auc": 0.9541, "pr_auc": 0.7324}
              "RelGNN (arXiv 2610.21314)": {"roc_auc": 0.9848, "pr_auc": 0.8598}}
 
 
-def load(raw: Path) -> pd.DataFrame:
-    f = pd.read_parquet(FEATS)
+EXTRA = ["cash_share", "cash_out_amt", "atm_deposit_share", "n_ips", "ip_share", "geo_spread",
+         "mean_balance_after", "min_balance_after", "near_zero_balance_share", "debit_to_zero_share",
+         "ip_max_accounts", "ip_mean_accounts", "n_small_shared_ips", "cash_out_ratio"]
+
+
+def load(raw: Path, feats: Path = FEATS, drop=()) -> pd.DataFrame:
+    f = pd.read_parquet(feats).drop(columns=[c for c in drop if c], errors="ignore")
     y = pd.read_parquet(raw / "train_labels.parquet", columns=["account_id", "is_mule"])
     df = f.merge(y, on="account_id", how="inner")
     for c in df.select_dtypes(include=["object", "string"]).columns:
@@ -120,10 +128,20 @@ def run_split(name, df, tr_idx, te_idx):
     return out, best, te[cols]
 
 
-def main(raw="data/raw"):
-    raw = Path(raw)
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("raw", nargs="?", default="data/raw")
+    ap.add_argument("--features", default=str(FEATS))
+    ap.add_argument("--tag", default="", help="suffix for report file names, e.g. v2")
+    ap.add_argument("--drop-extra", action="store_true", help="ignore cash/balance/IP columns")
+    ap.add_argument("--drop", default="", help="comma-separated extra columns to ignore")
+    a = ap.parse_args()
+    raw, feats = Path(a.raw), Path(a.features)
+    sfx = f"_{a.tag}" if a.tag else ""
+    drop = (EXTRA if a.drop_extra else []) + a.drop.split(",")
     REPORTS.mkdir(exist_ok=True)
-    df = load(raw)
+    df = load(raw, feats, drop)
+    print(f"Features: {feats}  dropped: {[d for d in drop if d] or 'none'}")
     print(f"{len(df):,} labelled accounts, {int(df.is_mule.sum()):,} mules "
           f"({df.is_mule.mean():.2%}), {len(xcols(df))} features")
 
@@ -133,31 +151,32 @@ def main(raw="data/raw"):
     tr, te = train_test_split(df.index, test_size=0.2, stratify=df["is_mule"], random_state=SEED)
     res_rand, _, _ = run_split("random stratified 80/20", df, tr, te)
 
-    report = {"time_split": res_time, "random_split": res_rand, "published_baselines": PUBLISHED}
-    (REPORTS / "metrics.json").write_text(json.dumps(report, indent=2))
+    report = {"features": str(feats), "dropped": [d for d in drop if d], "n_features": len(xcols(df)),
+              "time_split": res_time, "random_split": res_rand, "published_baselines": PUBLISHED}
+    (REPORTS / f"metrics{sfx}.json").write_text(json.dumps(report, indent=2))
     Path("models").mkdir(exist_ok=True)
-    model.save_model("models/xgb_time_split.json")
+    model.save_model(f"models/xgb_time_split{sfx}.json")
 
     # SHAP values from XGBoost itself (avoids shap/xgboost version clashes)
     contrib = model.get_booster().predict(
         xgb.DMatrix(Xte, enable_categorical=True), pred_contribs=True)[:, :-1]
     imp = (pd.Series(np.abs(contrib).mean(0), index=Xte.columns)
            .sort_values(ascending=False).rename("mean_abs_shap"))
-    imp.to_csv(REPORTS / "shap_importance.csv")
+    imp.to_csv(REPORTS / f"shap_importance{sfx}.csv")
     print("\nTop 15 signals (mean |SHAP|):\n" + imp.head(15).to_string())
 
     unl = pd.read_parquet(raw / "test_accounts.parquet")
-    f = pd.read_parquet(FEATS)
+    f = pd.read_parquet(feats)
     for c in f.select_dtypes(include=["object", "string"]).columns:
         if c not in ("account_id", "_gender"):
             f[c] = pd.Categorical(f[c], categories=df[c].cat.categories)
     f["product_code"] = pd.Categorical(f["product_code"], categories=df["product_code"].cat.categories)
     u = unl.merge(f, on="account_id", how="left")
     u["mule_score"] = model.predict_proba(u[xcols(df)])[:, 1]
-    u[["account_id", "mule_score"]].to_csv("data/processed/test_account_scores.csv", index=False)
-    print("\nSaved reports/metrics.json, reports/shap_importance.csv, "
-          "models/xgb_time_split.json, data/processed/test_account_scores.csv")
+    u[["account_id", "mule_score"]].to_csv(f"data/processed/test_account_scores{sfx}.csv", index=False)
+    print(f"\nSaved reports/metrics{sfx}.json, reports/shap_importance{sfx}.csv, "
+          f"models/xgb_time_split{sfx}.json, data/processed/test_account_scores{sfx}.csv")
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    main()
