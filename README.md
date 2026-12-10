@@ -135,6 +135,9 @@ Freezedesk/
 
 ## Roadmap
 
+Full plan with the benchmark each module must beat: [ROADMAP.md](ROADMAP.md)
+
+
 - [x] Real-data pipeline that fits in 8 GB RAM
 - [x] XGBoost and LightGBM baseline, compared with the published benchmark
 - [x] Leak check and fair-cutoff evaluation

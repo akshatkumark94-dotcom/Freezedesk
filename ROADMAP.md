@@ -1,0 +1,23 @@
+# FreezeDesk roadmap
+
+**Rule for every module:** it must be measured against the best published result,
+or where no published number exists, against today's status quo, and it must beat it.
+Every claim in the README links to a run output in `docs/results/`.
+
+| # | Module | What it does | Benchmark to beat | How we measure | Status |
+|---|---|---|---|---|---|
+| 0 | Involvement Score (model) | mule score 0-1 plus reasons | arXiv 2610.21314 tree models: ROC-AUC 0.954 / PR-AUC 0.733 / F1 0.680 | 5-fold CV, plus strict fair-cutoff and time split | **beaten** on PR-AUC (0.746) and F1 (0.791) |
+| 0b | Model upgrades (GNN) | graph neural network on the money network | RelGNN: ROC-AUC 0.985 / PR-AUC 0.860 | same CV protocol | planned |
+| 1 | Scores + reasons | out-of-fold score and top-3 reasons for every account | n/a (feeds all modules) | out-of-fold only, no in-sample scores | in progress |
+| 2 | Dashboard / officer workspace | alert queue, investigation, threshold, fairness | status quo: alert lists with no reasons | precision in the top-k alerts; reasons on 100% of alerts | planned |
+| 3 | Money Trail graph | hop-by-hop flow of funds from a flagged account | status quo: manual statement tracing | share of known-mule links found within 2 hops | planned |
+| 4 | Hold Calculator | holds only the tainted amount (FIFO / LIFO / pro-rata) | status quo: whole-account freeze | innocent money held (Rs) vs whole-account freeze on the same cases | planned |
+| 5 | Clock Engine | RBI / MHA deadlines per hold (notice, 20-day reply, 30-day police order, 60-day cap) | status quo: deadlines tracked by hand | 100% of deadlines computed and flagged; simulated missed-deadline rate | planned |
+| 6 | Audit log | who did what, when, why | regulator expectation: full traceability | every action logged, tamper-evident (hash chain) | planned |
+| 7 | Scoring API | real-time score + reasons over HTTP | target: p99 latency < 50 ms per account | load test | planned |
+| 8 | CashOut Guard | predicts fast cash-out, suggests a short pause for officer approval | status quo: freeze after money is gone | share of mule cash-outs flagged before they happen | planned |
+| 9 | Demo mode + video | runs on small synthetic data | n/a | one command to try it | planned |
+| later | Request Gate, customer portal, grievance desk, MIS | v2 | | | later |
+| later | C++ / Apache Arrow engine | faster feature computation, zero-copy bindings | DuckDB pipeline speed | wall time, memory, identical outputs | parked |
+
+Not in scope, by decision: wrongful-hold risk meter, automatic apology credit.
