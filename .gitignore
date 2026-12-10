@@ -12,3 +12,8 @@ __pycache__/
 models/
 mlruns/
 summary.txt
+results*.txt
+leak.txt
+*.egg-info/
+reports/*
+!reports/.gitkeep

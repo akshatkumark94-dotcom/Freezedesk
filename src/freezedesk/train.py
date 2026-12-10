@@ -15,6 +15,7 @@ never on the test data.
 """
 import argparse
 import json
+import warnings
 from pathlib import Path
 
 import lightgbm as lgb
@@ -24,6 +25,8 @@ import xgboost as xgb
 from sklearn.metrics import (average_precision_score, precision_recall_curve,
                              roc_auc_score)
 from sklearn.model_selection import train_test_split
+
+warnings.filterwarnings("ignore", message=".*eval_set.*")   # harmless LightGBM API notice
 
 FEATS = Path("data/processed/features.parquet")
 REPORTS = Path("reports")

@@ -1,0 +1,52 @@
+96,091 labelled accounts, 2,683 mules (2.79%), 91 features
+
+[time split: newest 20% of accounts]
+                            xgboost    lightgbm
+roc_auc                     0.88180      0.9183
+pr_auc                      0.58660      0.6425
+threshold                   0.83220      0.8209
+precision                   0.76850      0.7488
+recall                      0.49010      0.5583
+f1                          0.59850      0.6397
+mules_caught              395.00000    450.0000
+mules_missed              411.00000    356.0000
+innocent_accounts_held    119.00000    151.0000
+false_alarm_rate            0.00646      0.0082
+precision_top_1%            0.77080      0.7812
+test_accounts           19219.00000  19219.0000
+test_mules                806.00000    806.0000
+
+[random stratified 80/20]
+                            xgboost     lightgbm
+roc_auc                     0.94360      0.94290
+pr_auc                      0.66810      0.69080
+threshold                   0.85810      0.79850
+precision                   0.69910      0.71910
+recall                      0.69650      0.75790
+f1                          0.69780      0.73800
+mules_caught              374.00000    407.00000
+mules_missed              163.00000    130.00000
+innocent_accounts_held    161.00000    159.00000
+false_alarm_rate            0.00862      0.00851
+precision_top_1%            0.79170      0.77080
+test_accounts           19219.00000  19219.00000
+test_mules                537.00000    537.00000
+
+Top 15 signals (mean |SHAP|):
+n_cp                     1.174337
+span_days                0.734569
+days_since_kyc           0.572119
+account_age_days         0.564544
+product_code             0.449358
+n_senders                0.397648
+active_days              0.327986
+cp_mean_degree           0.184921
+round_share              0.157613
+ch_ntd                   0.140585
+ch_ipm                   0.134333
+days_open_to_first_tx    0.127288
+ch_upd                   0.122190
+max_tx_day               0.121384
+ch_chq                   0.097875
+
+Saved reports/metrics.json, reports/shap_importance.csv, models/xgb_time_split.json, data/processed/test_account_scores.csv

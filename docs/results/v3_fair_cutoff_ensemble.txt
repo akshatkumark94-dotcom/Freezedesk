@@ -1,0 +1,53 @@
+Features: data\processed\features_v2.parquet  dropped: none
+96,091 labelled accounts, 2,683 mules (2.79%), 112 features
+
+[time split: newest 20% of accounts]
+                           xgboost     lightgbm     ensemble
+roc_auc                     0.8971      0.89790      0.89920
+pr_auc                      0.6565      0.66350      0.66260
+threshold                   0.2825      0.18280      0.19650
+precision                   0.7720      0.78650      0.77000
+recall                      0.5888      0.56270      0.59880
+f1                          0.6681      0.65600      0.67370
+mules_caught              474.0000    453.00000    482.00000
+mules_missed              331.0000    352.00000    323.00000
+innocent_accounts_held    140.0000    123.00000    144.00000
+false_alarm_rate            0.0076      0.00668      0.00782
+precision_top_1%            0.8594      0.86460      0.84900
+test_accounts           19219.0000  19219.00000  19219.00000
+test_mules                805.0000    805.00000    805.00000
+
+[random stratified 80/20]
+                            xgboost     lightgbm     ensemble
+roc_auc                     0.93680      0.93550      0.93810
+pr_auc                      0.69710      0.69960      0.70300
+threshold                   0.59510      0.66900      0.67220
+precision                   0.73020      0.76960      0.77270
+recall                      0.67040      0.67780      0.66480
+f1                          0.69900      0.72080      0.71470
+mules_caught              360.00000    364.00000    357.00000
+mules_missed              177.00000    173.00000    180.00000
+innocent_accounts_held    133.00000    109.00000    105.00000
+false_alarm_rate            0.00712      0.00583      0.00562
+precision_top_1%            0.86460      0.82810      0.85420
+test_accounts           19219.00000  19219.00000  19219.00000
+test_mules                537.00000    537.00000    537.00000
+
+Top 15 signals (mean |SHAP|):
+n_cp                    1.043307
+days_since_kyc          0.784667
+account_age_days        0.732320
+product_code            0.593344
+n_senders               0.422703
+n_hub_counterparties    0.325099
+max_tx_day              0.306466
+n_receivers             0.280145
+cp_mean_degree          0.279699
+top_sender_share        0.264551
+round_share             0.247518
+first30_tx_share        0.214494
+ch_ftd                  0.204676
+ch_upd                  0.192484
+ch_chq                  0.172257
+
+Saved reports/metrics_v3.json, reports/shap_importance_v3.csv, models/xgb_time_split_v3.json, data/processed/test_account_scores_v3.csv

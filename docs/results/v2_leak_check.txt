@@ -1,0 +1,21 @@
+=== 1. Mules: last transaction vs flag date ===
+mules: 2,683   with a flag date: 2,683
+stopped BEFORE flag    40.8%
+0-7 days after          7.3%
+8-30 days after        12.6%
+31-90 days after       12.9%
+>90 days after         26.4%
+median days from flag to last transaction: 11
+
+=== 2. Days from last transaction to end of data ===
+          50%  mean
+is_mule            
+normal   14.0  32.0
+mule     14.0  73.0
+
+=== 3. Quick model test (random split, LightGBM) ===
+all signals                              ROC-AUC 0.9473   PR-AUC 0.7157
+without span/active days                 ROC-AUC 0.9463   PR-AUC 0.7156
+without all time-extent/date signals     ROC-AUC 0.9425   PR-AUC 0.6822
+
+How to read: a big drop in step 3, or mules mostly going idle right after the flag in step 1, means the old score was inflated. Use --cutoff features for the honest score.
