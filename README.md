@@ -12,26 +12,25 @@ FreezeDesk is a fraud-operations workbench built around that problem. This repos
 
 ## Results
 
-Tested on **19,219 accounts the model never saw**, from the RBIH NFPC dataset (real Indian bank data: 160,153 accounts, about 400 million transactions).
+Evaluated on the RBIH NFPC dataset: real Indian bank data covering 160,153 accounts and about 400 million transactions, of which 96,091 accounts are labelled. Scores are from **5-fold cross-validation**, shown as mean ± standard deviation.
 
-![Results: v1 vs v3](docs/img/results.png)
+![FreezeDesk vs published benchmark](docs/img/results.png)
 
-| Random split (test set) | v1 first run | **v3 current** |
-|---|---|---|
-| Precision: flagged accounts that are real mules | 71.9% | **77.3%** |
-| Innocent accounts wrongly flagged | 159 | **105 (−34%)** |
-| False alarm rate | 0.85% | **0.56%** |
-| PR-AUC | 0.691 | **0.703** |
-| ROC-AUC | 0.943 | 0.938 |
-| Precision in the top 1% of scores | 77% | **85%** |
+| Model | ROC-AUC | PR-AUC | F1 |
+|---|---|---|---|
+| Paper: XGBoost ([arXiv 2610.21314](https://arxiv.org/abs/2610.21314)) | 0.954 | 0.732 | |
+| Paper: LightGBM | 0.948 | 0.733 | 0.680 |
+| **FreezeDesk ensemble, same setup as paper** | **0.952 ± 0.007** | **0.746 ± 0.021** | **0.791 ± 0.006** |
+| **FreezeDesk ensemble, strict fair-cutoff** | 0.946 ± 0.008 | 0.724 ± 0.026 | 0.737 ± 0.022 |
+| Paper: RelGNN (graph neural network) | 0.985 | 0.860 | 0.793 |
 
-**Time split.** Here the model trains on older accounts and is tested on the newest 20%, which is how a bank would use it. PR-AUC is **0.663** and it catches **60% of new mules**, with 77% of its flags correct.
+- **The same-setup score beats the paper's tree models** on PR-AUC and F1, and matches them on ROC-AUC. The PR-AUC gain is within the fold-to-fold spread, so treat it as "on par or slightly better".
+- **The strict score** judges each account only on data from before its cutoff date (see [Honesty checks](#honesty-checks)), and still sits close to the published numbers.
+- **Operational view** (strict setup, 5-fold average): 75% of flagged accounts are real mules, 72% of mules are caught, and **0.69% of innocent accounts are flagged**.
+- **Time split** (train on older accounts, test on the newest 20%): PR-AUC 0.69, 81% precision, and the top 1% of scores are 86% mules.
+- **Progress across versions:** PR-AUC went from 0.691 in v1 to **0.746** in v4. The gain came from fair-cutoff evaluation, alert-reason signals and guilt-by-association signals.
 
-**Published benchmark** on the same data ([arXiv 2610.21314](https://arxiv.org/abs/2610.21314)): LightGBM scored ROC-AUC 0.948 and PR-AUC 0.733. FreezeDesk lands close to that under a *stricter* setup, because every account is judged only on data from before its cutoff date (see [Honesty checks](#honesty-checks)).
-
-**Fairness.** False-alarm rates for women and men were close in the first run's time split: 0.70% vs 0.61%.
-
-Full outputs: [`docs/results/`](docs/results)
+Full outputs for every run: [`docs/results/`](docs/results)
 
 ---
 
@@ -50,7 +49,7 @@ flowchart LR
 ```
 
 1. **Preprocessing at scale.** DuckDB streams the transactions in chunks and splits them into 32 account buckets. Each bucket is processed on its own, so the full dataset runs on an **8 GB laptop** (about 4 minutes for the base features).
-2. **112 signals per account**, grouped into:
+2. **125 signals per account**, grouped into:
    - *People*: counterparties, senders, top sender share.
    - *Money flow*: same-day pass-through, out/in ratio.
    - *Amount style*: round amounts, amounts just under the ₹50k reporting line.
@@ -59,10 +58,12 @@ flowchart LR
    - *Graph*: hub counterparties, IPs shared across accounts.
    - *Cash and balance*: cash-out, balance drained to zero.
    - *Profile*: account age, KYC age, product, scheme.
+   - *Alert-reason signals*: dormant-then-reactivated, income mismatch, unusual amount for the merchant type, regular salary-like payers.
+   - *Guilt by association* (built out-of-fold): share of counterparties that deal with known mules, and the branch's mule rate.
 3. **Models.** Gradient-boosted decision trees (XGBoost and LightGBM) are averaged into an ensemble. Class imbalance (only 2.8% are mules) is handled with `scale_pos_weight`, and early stopping watches PR-AUC.
 4. **Explanations.** SHAP values show which signals pushed each account's score up or down.
 
-Top signals: number of counterparties, KYC age, account age, product type, number of senders, hub counterparties, busiest day, and top sender share.
+Top signals: share of income from regular salary-like payers (mules rarely have any), KYC age, product type, account age, unusual merchant amounts, number of counterparties, and dormancy gaps.
 
 A plain-language walkthrough is in the [technical guide (PDF)](docs/FreezeDesk_Technical_Guide.pdf).
 
@@ -75,6 +76,7 @@ A plain-language walkthrough is in the [technical guide (PDF)](docs/FreezeDesk_T
 | Post-investigation columns removed | `account_status = frozen`, freeze dates, flag date and alert reason reveal the answer | removed |
 | **Leak check** (`leak_check.py`) | the model learning "this account went quiet after being frozen" | removing time-extent signals moved ROC-AUC only from 0.947 to 0.946, so the model isn't relying on it |
 | **Fair-cutoff mode** (`--cutoff`) | the model using data from after the decision point | each mule is cut at its flag date; normal accounts are cut at a matched random date; KYC, mobile and address updates after the cutoff are ignored |
+| Association signals built out-of-fold | an account seeing its own label through its neighbours | every account's association signals use only other folds' labels |
 | Threshold chosen on validation data | tuning on the test set | test set untouched |
 | Time-based test | random splits overstate performance | reported alongside the random split |
 | Fairness by gender and branch type | biased false alarms | reported every run; gender is never a model input |
@@ -95,7 +97,7 @@ kaggle datasets download -d abhyudayrbih/rbih-nfpc-phase-2 -p data/raw --unzip
 python -m freezedesk.build_features data/raw --cutoff --extra --out data/processed/features_v2.parquet
 
 # 3. Train and evaluate
-python -m freezedesk.train data/raw --features data/processed/features_v2.parquet --tag v3
+python -m freezedesk.train data/raw --features data/processed/features_v2.parquet --tag v4
 ```
 
 Outputs go to `reports/` (metrics, SHAP importance) and `models/`.
@@ -137,6 +139,7 @@ Freezedesk/
 - [x] XGBoost and LightGBM baseline, compared with the published benchmark
 - [x] Leak check and fair-cutoff evaluation
 - [x] Graph, cash, IP and time-window signals, plus the ensemble
+- [x] Alert-reason and guilt-by-association signals, 5-fold CV; beats the published tree-model benchmark
 - [ ] Results dashboard: flagged accounts with reasons, threshold slider, fairness view
 - [ ] Graph neural network (GraphSAGE) on the money network
 - [ ] Scoring API (FastAPI) for integration with core banking

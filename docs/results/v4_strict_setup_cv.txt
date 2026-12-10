@@ -1,0 +1,52 @@
+  association: 3,033,574 account-counterparty links with shared counterparties
+Features: data\processed\features_strict.parquet  association signals: on  dropped: none
+96,091 labelled accounts, 2,683 mules (2.79%), 125 features
+  fold 1/5: ensemble ROC-AUC 0.9481  PR-AUC 0.7117
+  fold 2/5: ensemble ROC-AUC 0.9555  PR-AUC 0.7678
+  fold 3/5: ensemble ROC-AUC 0.9477  PR-AUC 0.7201
+  fold 4/5: ensemble ROC-AUC 0.9342  PR-AUC 0.7228
+  fold 5/5: ensemble ROC-AUC 0.9457  PR-AUC 0.6985
+
+[5-fold cross-validation: mean (std)]
+                         ensemble         lightgbm          xgboost
+roc_auc           0.9462 (0.0077)  0.9465 (0.0073)  0.9441 (0.0087)
+pr_auc            0.7242 (0.0262)  0.7280 (0.0257)  0.7113 (0.0282)
+precision         0.7518 (0.0299)  0.7496 (0.0293)  0.7407 (0.0249)
+recall            0.7227 (0.0165)  0.7291 (0.0270)  0.7045 (0.0293)
+f1                0.7369 (0.0216)  0.7387 (0.0190)  0.7218 (0.0227)
+false_alarm_rate  0.0069 (0.0010)  0.0070 (0.0011)  0.0071 (0.0009)
+
+[time split: newest 20% of accounts]
+                           xgboost     lightgbm     ensemble
+roc_auc                     0.9155      0.92590      0.92280
+pr_auc                      0.6725      0.69680      0.69130
+threshold                   0.5346      0.64480      0.51940
+precision                   0.8063      0.81310      0.80610
+recall                      0.5429      0.54040      0.55780
+f1                          0.6488      0.64930      0.65930
+mules_caught              437.0000    435.00000    449.00000
+mules_missed              368.0000    370.00000    356.00000
+innocent_accounts_held    105.0000    100.00000    108.00000
+false_alarm_rate            0.0057      0.00543      0.00587
+precision_top_1%            0.8698      0.86460      0.85940
+test_accounts           19219.0000  19219.00000  19219.00000
+test_mules                805.0000    805.00000    805.00000
+
+Top 15 signals (mean |SHAP|):
+regular_credit_share        1.611871
+days_since_kyc              0.603906
+product_code                0.525313
+account_age_days            0.493945
+mcc_amount_dev              0.363703
+n_cp                        0.286088
+max_gap_days                0.249934
+cp_mean_degree              0.235694
+max_tx_day                  0.232453
+n_regular_payers            0.181874
+post_dormancy_share         0.180400
+round_share                 0.176776
+days_open_to_first_tx       0.175863
+mcc_amount_outlier_share    0.162494
+ch_upd                      0.147670
+
+Saved reports/metrics_v4_strict.json, reports/shap_importance_v4_strict.csv, models/xgb_time_split_v4_strict.json
