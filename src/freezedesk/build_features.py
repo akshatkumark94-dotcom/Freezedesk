@@ -135,6 +135,13 @@ def split_transactions(con, raw, parts, buckets, chunk, extra):
              FILENAME_PATTERN 'c{k}_{{i}}')""")
 
 
+def mcc_reference(con, parts):
+    run(con, "2/5 typical amount per merchant type (MCC)", f"""
+        CREATE TABLE mccref AS
+        SELECT mcc, APPROX_QUANTILE(amount, 0.5) AS mcc_med
+        FROM read_parquet('{parts.as_posix()}/*/*.parquet') GROUP BY mcc""")
+
+
 def bucket_features(con, parts, buckets, extra):
     ch = ", ".join(f"AVG((channel = '{c}')::INT) AS ch_{c.lower()}" for c in CHANNELS)
     ex = """,
@@ -203,6 +210,30 @@ def bucket_features(con, parts, buckets, extra):
                             / NULLIF(SUM(CASE WHEN credit THEN amount ELSE 0 END) OVER (PARTITION BY aid), 0)
                             AS cp_in_share FROM b)
             GROUP BY aid""",
+                # new: signals modelled on the bank's own alert reasons
+                f"""
+            {verb.format(t='alf')}
+            WITH d AS (SELECT aid, ts::DATE AS d, COUNT(*) AS n FROM {src} GROUP BY ALL),
+            g AS (SELECT aid, d, n, date_diff('day', LAG(d) OVER (PARTITION BY aid ORDER BY d), d) AS gap FROM d),
+            r AS (SELECT aid, MAX(gap) AS max_gap_days, ARG_MAX(d, gap) AS react_d FROM g GROUP BY aid),
+            m AS (SELECT t.aid,
+                         AVG(ABS(LN((t.amount + 1) / (r2.mcc_med + 1)))) AS mcc_amount_dev,
+                         AVG((t.amount > 10 * r2.mcc_med)::INT) AS mcc_amount_outlier_share
+                  FROM {src} t JOIN mccref r2 USING (mcc) GROUP BY t.aid),
+            sal AS (SELECT aid,
+                           SUM(CASE WHEN months >= 3 THEN amt ELSE 0 END) / NULLIF(SUM(amt), 0) AS regular_credit_share,
+                           SUM((months >= 3)::INT) AS n_regular_payers
+                    FROM (SELECT aid, cp, COUNT(DISTINCT date_trunc('month', ts)) AS months, SUM(amount) AS amt
+                          FROM {src} WHERE credit GROUP BY aid, cp) GROUP BY aid)
+            SELECT r.aid, r.max_gap_days,
+                   SUM(CASE WHEN g.d >= r.react_d AND g.d < r.react_d + INTERVAL 30 DAY THEN g.n ELSE 0 END) * 1.0
+                       / SUM(g.n) AS post_dormancy_share,
+                   ANY_VALUE(m.mcc_amount_dev) AS mcc_amount_dev,
+                   ANY_VALUE(m.mcc_amount_outlier_share) AS mcc_amount_outlier_share,
+                   ANY_VALUE(sal.regular_credit_share) AS regular_credit_share,
+                   ANY_VALUE(sal.n_regular_payers) AS n_regular_payers
+            FROM r JOIN g USING (aid) LEFT JOIN m USING (aid) LEFT JOIN sal USING (aid)
+            GROUP BY r.aid, r.max_gap_days""",
                 f"{verb.format(t='pairs')} SELECT DISTINCT aid, cp FROM {src}"]
         if extra:
             sqls.append(f"{verb.format(t='ippairs')} SELECT DISTINCT aid, ip_h FROM {src} WHERE ip_h IS NOT NULL")
@@ -249,7 +280,11 @@ def main() -> None:
 
     if not (a.skip_split and parts.exists()):
         split_transactions(con, raw, parts, a.buckets, a.chunk, a.extra)
+    mcc_reference(con, parts)
     bucket_features(con, parts, a.buckets, a.extra)
+    pairs_out = Path(a.out).with_name(Path(a.out).stem + "_pairs.parquet")
+    run(con, "saving the money network for association signals",
+        f"COPY pairs TO '{pairs_out.as_posix()}' (FORMAT parquet)")
 
     run(con, "3/5 counterparty sharing (graph signal)", """
         CREATE TABLE cpf AS
@@ -316,6 +351,9 @@ def main() -> None:
                txf.* EXCLUDE (aid, first_ts, last_ts, cutoff_ts),
                txf.out_amt / (txf.in_amt + 1) AS out_in_ratio,
                txf.in_amt / NULLIF(acc.avg_balance, 0) AS turnover_to_balance,
+               txf.in_amt / (ABS(acc.monthly_avg_balance) + 1) AS income_mismatch,
+               dyf.max_in_day / (ABS(acc.avg_balance) + 1) AS max_day_in_to_balance,
+               alf.* EXCLUDE (aid),
                cpf.* EXCLUDE (aid),
                dyf.* EXCLUDE (aid),
                wnf.* EXCLUDE (aid),
@@ -324,7 +362,8 @@ def main() -> None:
                date_diff('day', txf.first_ts, txf.last_ts) + 1 AS span_days,
                dem.gender AS _gender,
                TRY_CAST(acc.account_opening_date AS DATE) AS _open_date,
-               ref.r AS _ref_date
+               ref.r AS _ref_date,
+               acc.branch_code AS _branch
         FROM acc
         JOIN ref ON ref.aid = acc.aid
         LEFT JOIN sch USING (account_id)
@@ -337,6 +376,7 @@ def main() -> None:
         LEFT JOIN cpf ON cpf.aid = acc.aid
         LEFT JOIN dyf ON dyf.aid = acc.aid
         LEFT JOIN wnf ON wnf.aid = acc.aid
+        LEFT JOIN alf ON alf.aid = acc.aid
         {"LEFT JOIN ipf ON ipf.aid = acc.aid" if a.extra else ""}
     """)
 

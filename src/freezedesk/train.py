@@ -1,17 +1,16 @@
 """Train and test the mule-account model (FreezeDesk Involvement Score).
 
 Usage:
-    python -m freezedesk.train data/raw
-    python -m freezedesk.train data/raw --features data/processed/features_v2.parquet --tag v2
-    python -m freezedesk.train data/raw --features data/processed/features_v2.parquet --tag v2_noextra --drop-extra
+    python -m freezedesk.train data/raw --features data/processed/features_v4.parquet --tag v4
 
-Reads data/processed/features.parquet (from build_features) and
-data/raw/train_labels.parquet. test_accounts.parquet has no public labels,
-so we test on held-out labelled accounts, two ways:
-  * time split  : train on older accounts, test on the newest 20% (how a bank would use it)
-  * random split: stratified 80/20 (comparable with published numbers)
-The alert threshold is picked on a validation slice of the TRAINING data,
-never on the test data.
+What it reports:
+  * 5-fold cross-validation (mean and spread) - comparable with published numbers
+  * time split: train on older accounts, test on the newest 20% (how a bank would use it)
+for XGBoost, LightGBM and their average (ensemble).
+
+If <features>_pairs.parquet exists (written by build_features), it also adds
+out-of-fold "guilt by association" signals (see association.py).
+The alert threshold is always picked on validation data, never on test data.
 """
 import argparse
 import json
@@ -24,7 +23,9 @@ import pandas as pd
 import xgboost as xgb
 from sklearn.metrics import (average_precision_score, precision_recall_curve,
                              roc_auc_score)
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import StratifiedKFold, train_test_split
+
+from .association import Association, attach
 
 warnings.filterwarnings("ignore", message=".*eval_set.*")   # harmless LightGBM API notice
 
@@ -49,11 +50,13 @@ def load(raw: Path, feats: Path = FEATS, drop=()) -> pd.DataFrame:
         if c not in ("account_id", "_gender"):
             df[c] = df[c].astype("category")
     df["product_code"] = df["product_code"].astype("category")
+    df["aid"] = df["account_id"].str.extract(r"(\d+)$")[0].astype("int64")
+    df["_branch"] = df["_branch"] if "_branch" in df else 0
     return df
 
 
 def xcols(df):
-    return [c for c in df.columns if c not in ("account_id", "is_mule") and not c.startswith("_")]
+    return [c for c in df.columns if c not in ("account_id", "is_mule", "aid") and not c.startswith("_")]
 
 
 def pick_threshold(y, p):
@@ -115,9 +118,19 @@ def fairness(df_te, y, p, thr):
     return rows
 
 
-def run_split(name, df, tr_idx, te_idx):
-    cols = xcols(df)
-    tr, te = df.loc[tr_idx], df.loc[te_idx].reset_index(drop=True)
+def with_assoc(assoc, tr, te):
+    if assoc is None:
+        return tr, te
+    k = lambda d: pd.DataFrame({"aid": d["aid"].to_numpy(), "y": d["is_mule"].to_numpy(),
+                                "branch": d["_branch"].fillna(-1).astype("int64").to_numpy()})
+    trf, tef = assoc.train_test(k(tr), k(te).drop(columns="y"))
+    return attach(tr, trf), attach(te, tef)
+
+
+def run_split(name, df, tr_idx, te_idx, assoc=None, verbose=True):
+    tr, te = df.loc[tr_idx].reset_index(drop=True), df.loc[te_idx].reset_index(drop=True)
+    tr, te = with_assoc(assoc, tr, te)
+    cols = xcols(tr)
     tr_, va = train_test_split(tr, test_size=0.15, stratify=tr["is_mule"], random_state=SEED)
     models = fit_models(tr_[cols], tr_["is_mule"], va[cols], va["is_mule"])
     out, y = {}, te["is_mule"].to_numpy()
@@ -127,42 +140,69 @@ def run_split(name, df, tr_idx, te_idx):
     pt["ensemble"] = (pt["xgboost"] + pt["lightgbm"]) / 2
     for mname in pv:
         thr = pick_threshold(va["is_mule"], pv[mname])
-        p = pt[mname]
-        out[mname] = evaluate(y, p, thr)
-        if mname == "xgboost":
-            out[mname]["fairness"] = fairness(te, y, p, thr)
-            best = models[mname]
-    print(f"\n[{name}]")
-    print(pd.DataFrame({k: {kk: vv for kk, vv in v.items() if kk != "fairness"}
-                        for k, v in out.items()}).to_string())
-    return out, best, te[cols]
+        out[mname] = evaluate(y, pt[mname], thr)
+        if mname == "ensemble":
+            out[mname]["fairness"] = fairness(te, y, pt[mname], thr)
+    if verbose:
+        print(f"\n[{name}]")
+        print(pd.DataFrame({k: {kk: vv for kk, vv in v.items() if kk != "fairness"}
+                            for k, v in out.items()}).to_string())
+    return out, models["xgboost"], te[cols]
+
+
+def cross_validate(df, assoc, k=5):
+    rows = []
+    for f, (a, b) in enumerate(StratifiedKFold(k, shuffle=True, random_state=SEED).split(df, df["is_mule"])):
+        res, _, _ = run_split(f"fold {f + 1}", df, df.index[a], df.index[b], assoc, verbose=False)
+        for m, r in res.items():
+            rows.append({"fold": f + 1, "model": m, **{x: r[x] for x in
+                         ("roc_auc", "pr_auc", "precision", "recall", "f1", "false_alarm_rate",
+                          "innocent_accounts_held", "precision_top_1%")}})
+        e = res["ensemble"]
+        print(f"  fold {f + 1}/{k}: ensemble ROC-AUC {e['roc_auc']:.4f}  PR-AUC {e['pr_auc']:.4f}", flush=True)
+    t = pd.DataFrame(rows)
+    summary = t.drop(columns="fold").groupby("model").agg(["mean", "std"]).round(4)
+    print(f"\n[{k}-fold cross-validation: mean (std)]")
+    show = pd.DataFrame({m: {c: f"{summary.loc[m, (c, 'mean')]:.4f} ({summary.loc[m, (c, 'std')]:.4f})"
+                             for c in ("roc_auc", "pr_auc", "precision", "recall", "f1", "false_alarm_rate")}
+                         for m in summary.index})
+    print(show.to_string())
+    return {m: {c: {"mean": float(summary.loc[m, (c, "mean")]), "std": float(summary.loc[m, (c, "std")])}
+                for c in summary.columns.levels[0]} for m in summary.index}
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("raw", nargs="?", default="data/raw")
     ap.add_argument("--features", default=str(FEATS))
-    ap.add_argument("--tag", default="", help="suffix for report file names, e.g. v2")
+    ap.add_argument("--tag", default="", help="suffix for report file names, e.g. v4")
     ap.add_argument("--drop-extra", action="store_true", help="ignore cash/balance/IP columns")
     ap.add_argument("--drop", default="", help="comma-separated extra columns to ignore")
+    ap.add_argument("--no-assoc", action="store_true", help="skip guilt-by-association signals")
+    ap.add_argument("--folds", type=int, default=5)
     a = ap.parse_args()
     raw, feats = Path(a.raw), Path(a.features)
     sfx = f"_{a.tag}" if a.tag else ""
     drop = (EXTRA if a.drop_extra else []) + a.drop.split(",")
     REPORTS.mkdir(exist_ok=True)
     df = load(raw, feats, drop)
-    print(f"Features: {feats}  dropped: {[d for d in drop if d] or 'none'}")
+    pairs = feats.with_name(feats.stem + "_pairs.parquet")
+    assoc = None
+    if not a.no_assoc and pairs.exists():
+        assoc = Association(pairs)
+    print(f"Features: {feats}  association signals: {'on' if assoc else 'off'}  "
+          f"dropped: {[d for d in drop if d] or 'none'}")
     print(f"{len(df):,} labelled accounts, {int(df.is_mule.sum()):,} mules "
-          f"({df.is_mule.mean():.2%}), {len(xcols(df))} features")
+          f"({df.is_mule.mean():.2%}), {len(xcols(df)) + (5 if assoc else 0)} features")
 
+    cv = cross_validate(df, assoc, a.folds)
     order = df.sort_values("_open_date").index
     cut = int(len(order) * 0.8)
-    res_time, model, Xte = run_split("time split: newest 20% of accounts", df, order[:cut], order[cut:])
-    tr, te = train_test_split(df.index, test_size=0.2, stratify=df["is_mule"], random_state=SEED)
-    res_rand, _, _ = run_split("random stratified 80/20", df, tr, te)
+    res_time, model, Xte = run_split("time split: newest 20% of accounts", df, order[:cut], order[cut:], assoc)
 
-    report = {"features": str(feats), "dropped": [d for d in drop if d], "n_features": len(xcols(df)),
-              "time_split": res_time, "random_split": res_rand, "published_baselines": PUBLISHED}
+    report = {"features": str(feats), "association": bool(assoc), "dropped": [d for d in drop if d],
+              "n_features": int(Xte.shape[1]), "cross_validation": cv, "time_split": res_time,
+              "published_baselines": PUBLISHED}
     (REPORTS / f"metrics{sfx}.json").write_text(json.dumps(report, indent=2))
     Path("models").mkdir(exist_ok=True)
     model.save_model(f"models/xgb_time_split{sfx}.json")
@@ -174,18 +214,7 @@ def main():
            .sort_values(ascending=False).rename("mean_abs_shap"))
     imp.to_csv(REPORTS / f"shap_importance{sfx}.csv")
     print("\nTop 15 signals (mean |SHAP|):\n" + imp.head(15).to_string())
-
-    unl = pd.read_parquet(raw / "test_accounts.parquet")
-    f = pd.read_parquet(feats)
-    for c in f.select_dtypes(include=["object", "string"]).columns:
-        if c not in ("account_id", "_gender"):
-            f[c] = pd.Categorical(f[c], categories=df[c].cat.categories)
-    f["product_code"] = pd.Categorical(f["product_code"], categories=df["product_code"].cat.categories)
-    u = unl.merge(f, on="account_id", how="left")
-    u["mule_score"] = model.predict_proba(u[xcols(df)])[:, 1]
-    u[["account_id", "mule_score"]].to_csv(f"data/processed/test_account_scores{sfx}.csv", index=False)
-    print(f"\nSaved reports/metrics{sfx}.json, reports/shap_importance{sfx}.csv, "
-          f"models/xgb_time_split{sfx}.json, data/processed/test_account_scores{sfx}.csv")
+    print(f"\nSaved reports/metrics{sfx}.json, reports/shap_importance{sfx}.csv, models/xgb_time_split{sfx}.json")
 
 
 if __name__ == "__main__":
