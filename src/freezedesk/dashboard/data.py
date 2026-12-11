@@ -230,6 +230,52 @@ class Store:
         return {"edges": edges, "hop1": int(hop1), "hop1_mules": int(hop1_m), "hop2": int(hop2),
                 "hop2_mules": int(hop2_m), "paths": paths}
 
+    def node_info(self, account_ids) -> pd.DataFrame:
+        """Small facts for hover cards: money in / out and number of counterparties."""
+        ids = [str(a) for a in account_ids]
+        if not ids:
+            return pd.DataFrame(columns=["account_id", "in_amt", "out_amt", "n_cp", "account_age_days"])
+        f = self._q("SELECT * FROM read_parquet(?) LIMIT 0", [self.feat_path.as_posix()])
+        cols = [c for c in ("in_amt", "out_amt", "n_cp", "account_age_days") if c in f.columns]
+        sel = ", ".join(f'"{c}"' for c in cols)
+        lst = ",".join("'" + i.replace("'", "") + "'" for i in ids)
+        return self._q(f"SELECT account_id{', ' + sel if sel else ''} FROM read_parquet(?) "
+                       f"WHERE account_id IN ({lst})", [self.feat_path.as_posix()])
+
+    def ring(self, account_id: str, max_deg: int = 50, min_shared: int = 2, limit: int = 30) -> dict:
+        """Accounts tied to this one through several small shared counterparties (a likely ring).
+
+        Small counterparties (used by at most `max_deg` accounts) are the meaningful ones; sharing two or
+        more of them with the same account is a strong tie.
+        """
+        out = {"members": pd.DataFrame(columns=["aid", "shared", "is_mule"]),
+               "links": pd.DataFrame(columns=["aid", "cp"])}
+        if not (self.has_network and self._by_cp.exists()):
+            return out
+        a = self.aid(account_id)
+        con = duckdb.connect()
+        try:
+            con.execute(f"""CREATE TEMP TABLE mc AS
+                SELECT m.cp FROM (SELECT cp FROM read_parquet('{self._by_aid.as_posix()}') WHERE aid = {a}) m
+                JOIN read_parquet('{self._cp_stats.as_posix()}') s USING (cp) WHERE s.deg BETWEEN 2 AND {max_deg}""")
+            ids = ",".join(str(r[0]) for r in con.execute("SELECT cp FROM mc").fetchall())
+            if not ids:
+                return out
+            con.execute(f"""CREATE TEMP TABLE l AS SELECT cp, aid, is_mule FROM read_parquet('{self._by_cp.as_posix()}')
+                            WHERE cp IN ({ids})""")
+            members = con.execute(f"""
+                SELECT aid, COUNT(DISTINCT cp) AS shared, MAX(is_mule) AS is_mule FROM l WHERE aid <> {a}
+                GROUP BY aid HAVING COUNT(DISTINCT cp) >= {min_shared}
+                ORDER BY shared DESC, is_mule DESC NULLS LAST, aid LIMIT {limit}""").df()
+            keep = ",".join(str(x) for x in members.aid) or "-1"
+            links = con.execute(f"SELECT DISTINCT aid, cp FROM l WHERE aid IN ({keep}) OR aid = {a}").df()
+        finally:
+            con.close()
+        # only counterparties that tie at least two ring members together are worth drawing
+        cnt = links.groupby("cp").aid.nunique()
+        links = links[links.cp.isin(cnt[cnt >= 2].index)]
+        return {"members": members, "links": links}
+
 
 STATUS = {"Review further": "In review", "Escalate": "Escalated", "No action": "Cleared"}
 

@@ -1,6 +1,6 @@
 """Launch the FreezeDesk dashboard.
 
-Usage:  python -m freezedesk.dashboard --tag v4 [--raw data/raw] [--processed data/processed]
+Usage:  python -m freezedesk.dashboard --tag v4 [--org "Bank name"] [--raw data/raw] [--processed data/processed]
 Run `python -m freezedesk.dashboard.prepare --tag v4` once first.
 """
 import sys
@@ -8,8 +8,8 @@ from pathlib import Path
 
 from streamlit.web import cli as stcli
 
-THEME = ["--theme.base", "light", "--theme.primaryColor", "#2563eb", "--theme.backgroundColor", "#f8fafc",
-         "--theme.secondaryBackgroundColor", "#eef2f7", "--theme.textColor", "#0f172a"]
+THEME = ["--theme.base", "light", "--theme.primaryColor", "#1F3A5F", "--theme.backgroundColor", "#F4F6F9",
+         "--theme.secondaryBackgroundColor", "#E9EDF2", "--theme.textColor", "#1B2430", "--theme.baseRadius", "small"]
 
 
 def main():

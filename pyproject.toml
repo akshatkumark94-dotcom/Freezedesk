@@ -27,5 +27,3 @@ dev = ["matplotlib>=3.9", "jupyter"]
 [tool.setuptools.packages.find]
 where = ["src"]
 
-[tool.setuptools.package-data]
-"freezedesk.dashboard" = ["*.svg"]
