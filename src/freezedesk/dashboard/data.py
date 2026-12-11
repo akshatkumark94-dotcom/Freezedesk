@@ -51,6 +51,9 @@ FRIENDLY = {
     "product_family": "Product family",
     "days_since_mobile_update": "Days since mobile number change",
     "n_tx": "Number of transactions",
+    "mean_amt": "Average transaction (Rs)",
+    "median_amt": "Typical transaction (Rs)",
+    "std_amt": "Spread of transaction amounts",
 }
 
 
@@ -67,28 +70,45 @@ def tags(processed: Path):
 
 
 class Store:
+    """Reads the small, precomputed files written by `python -m freezedesk.dashboard.prepare`.
+
+    Nothing here scans the raw transactions, so every page opens in about a second.
+    """
+
     def __init__(self, tag: str, raw: Path, processed: Path, reports: Path = Path("reports")):
         sfx = f"_{tag}" if tag else ""
         self.tag, self.raw, self.processed = tag, raw, processed
+        self.dash = processed / f"dash{sfx}"
         self.metrics = json.loads((reports / f"metrics{sfx}.json").read_text())
+        self.threshold = float(self.metrics.get("final_threshold", 0.5))
         self.shap = pd.read_csv(reports / f"shap_importance{sfx}.csv", index_col=0)["mean_abs_shap"]
-        self.oof = pd.read_parquet(processed / f"oof_predictions{sfx}.parquet")
-        self.scores = pd.read_parquet(processed / f"scores{sfx}.parquet")
         self.feat_path = Path(self.metrics["features"])
         if not self.feat_path.exists():
             self.feat_path = processed / self.feat_path.name
-        self.features = pd.read_parquet(self.feat_path)
-        self.pairs_path = self.feat_path.with_name(self.feat_path.stem + "_pairs.parquet")
-        lab = raw / "train_labels.parquet"
-        self.labels = pd.read_parquet(lab, columns=["account_id", "is_mule"]) if lab.exists() else None
-        self.parts = next((p for p in (processed / "tx_parts_extra", processed / "tx_parts") if p.exists()), None)
-        self.con = duckdb.connect()
+        self.queue = pd.read_parquet(self.dash / "queue.parquet").sort_values("rank").reset_index(drop=True)
+        self.oof = pd.read_parquet(self.dash / "groups.parquet")
+        self._weekly = self.dash / "weekly.parquet"
+        self._by_aid = self.dash / "pairs_by_aid.parquet"
+        self._by_cp = self.dash / "pairs_by_cp.parquet"
+        self._cp_stats = self.dash / "cp_stats.parquet"
+        self.has_activity = self._weekly.exists()
+        self.has_network = self._by_aid.exists() and self._cp_stats.exists()
+
+    @staticmethod
+    def ready(processed: Path, tag: str) -> bool:
+        sfx = f"_{tag}" if tag else ""
+        d = processed / f"dash{sfx}"
+        return (d / "queue.parquet").exists() and (d / "groups.parquet").exists()
+
+    @staticmethod
+    def _q(sql: str, params=None) -> pd.DataFrame:
+        con = duckdb.connect()
+        try:
+            return con.execute(sql, params or []).df()
+        finally:
+            con.close()
 
     # ---------- evaluation (out-of-fold, honest) ----------
-    def oof_with_groups(self):
-        g = self.features[["account_id", "_gender", "rural_branch", "scheme_code", "product_family"]]
-        return self.oof.merge(g, on="account_id", how="left")
-
     @staticmethod
     def confusion(y, p, thr):
         f = p >= thr
@@ -98,66 +118,50 @@ class Store:
                 "precision": tp / max(tp + fp, 1), "recall": tp / max(tp + fn, 1),
                 "false_alarm_rate": fp / max(fp + tn, 1)}
 
+    def signal(self, col: str) -> pd.DataFrame:
+        """One feature column for the labelled accounts (reads only that column)."""
+        f = self._q(f'SELECT account_id, "{col}" FROM read_parquet(?)', [self.feat_path.as_posix()])
+        return f.merge(self.oof[["account_id", "is_mule"]], on="account_id")
+
     # ---------- one account ----------
     @staticmethod
     def aid(account_id: str) -> int:
         return int(re.search(r"(\d+)$", account_id).group(1))
 
-    def daily_activity(self, account_id: str) -> pd.DataFrame:
-        if self.parts is None:
-            return pd.DataFrame()
-        buckets = len(list(self.parts.glob("bucket=*")))
-        a = self.aid(account_id)
-        path = (self.parts / f"bucket={a % buckets}").as_posix()
-        return self.con.execute(f"""
-            SELECT ts::DATE AS day,
-                   SUM(CASE WHEN credit THEN amount ELSE 0 END) AS money_in,
-                   SUM(CASE WHEN NOT credit THEN amount ELSE 0 END) AS money_out,
-                   COUNT(*) AS transactions
-            FROM read_parquet('{path}/*.parquet') WHERE aid = {a}
-            GROUP BY 1 ORDER BY 1""").df()
+    def profile(self, account_id: str) -> pd.Series:
+        f = self._q("SELECT * FROM read_parquet(?) WHERE account_id = ?", [self.feat_path.as_posix(), account_id])
+        return f.iloc[0] if len(f) else pd.Series(dtype=object)
 
-    def neighbours(self, account_id: str, max_cp: int = 15, max_acc: int = 40):
-        """Counterparties of an account and the other accounts that share them."""
-        if not self.pairs_path.exists():
+    def weekly(self, account_id: str) -> pd.DataFrame:
+        if not self.has_activity:
             return pd.DataFrame()
-        a = self.aid(account_id)
-        known = ""
-        if self.labels is not None:
-            lab = self.labels.assign(aid=self.labels["account_id"].str.extract(r"(\d+)$")[0].astype("int64"))
-            self.con.register("lab", lab[["aid", "is_mule"]])
-            known = "LEFT JOIN lab USING (aid)"
-        df = self.con.execute(f"""
-            WITH p AS (SELECT * FROM read_parquet('{self.pairs_path.as_posix()}')),
-            mine AS (SELECT cp FROM p WHERE aid = {a}),
-            deg AS (SELECT cp, COUNT(*) AS deg FROM p JOIN mine USING (cp) GROUP BY cp
-                    ORDER BY deg DESC LIMIT {max_cp}),
-            others AS (SELECT p.cp, p.aid FROM p JOIN deg USING (cp) WHERE p.aid <> {a})
-            SELECT o.cp, d.deg, o.aid, {"lab.is_mule" if known else "NULL AS is_mule"}
-            FROM others o JOIN deg d USING (cp) {known}
-            QUALIFY ROW_NUMBER() OVER (PARTITION BY o.cp ORDER BY {"lab.is_mule DESC NULLS LAST," if known else ""} o.aid) <= 6
-            LIMIT {max_acc}""").df()
-        return df
+        return self._q("SELECT week, money_in, money_out, n FROM read_parquet(?) WHERE aid = ? ORDER BY week",
+                       [self._weekly.as_posix(), self.aid(account_id)])
 
-    def cp_summary(self, account_id: str, top: int = 15) -> pd.DataFrame:
-        """For each counterparty of the account: how many accounts use it, how many are known mules."""
-        if not self.pairs_path.exists():
+    def counterparties(self, account_id: str, top: int = 15) -> pd.DataFrame:
+        """Each counterparty of the account: how many other accounts use it and how many are known mules."""
+        if not self.has_network:
             return pd.DataFrame()
         a = self.aid(account_id)
-        mule, own = "0", "0"
-        if self.labels is not None:
-            own = f"COALESCE(MAX(CASE WHEN p.aid = {a} THEN l.is_mule END), 0)"
-            lab = self.labels.assign(aid=self.labels["account_id"].str.extract(r"(\d+)$")[0].astype("int64"))
-            self.con.register("lab2", lab[["aid", "is_mule"]])
-            mule = "SUM(COALESCE(l.is_mule, 0))"
-        return self.con.execute(f"""
-            WITH p AS (SELECT * FROM read_parquet('{self.pairs_path.as_posix()}')),
-            mine AS (SELECT cp FROM p WHERE aid = {a})
-            SELECT 'CP_' || lpad(p.cp::VARCHAR, 6, '0') AS counterparty,
-                   COUNT(*) - 1 AS other_accounts,
-                   {mule} - {own} AS known_mules_linked
-            FROM p JOIN mine USING (cp) {"LEFT JOIN lab2 l USING (aid)" if self.labels is not None else ""}
-            GROUP BY p.cp ORDER BY known_mules_linked DESC, other_accounts DESC LIMIT {top}""").df()
+        own = self.queue.loc[self.queue.account_id == account_id, "is_mule"]
+        own = int(own.iloc[0]) if len(own) and pd.notna(own.iloc[0]) else 0
+        return self._q(f"""
+            SELECT m.cp, s.deg - 1 AS other_accounts, s.mules - {own} AS known_mules
+            FROM (SELECT cp FROM read_parquet(?) WHERE aid = ?) m
+            JOIN read_parquet(?) s USING (cp)
+            ORDER BY known_mules DESC, other_accounts DESC LIMIT {top}""",
+                       [self._by_aid.as_posix(), a, self._cp_stats.as_posix()])
+
+    def ego_network(self, account_id: str, cps: pd.DataFrame, per_cp: int = 6) -> pd.DataFrame:
+        """Other accounts that share the given counterparties (known mules first)."""
+        if cps.empty or not self._by_cp.exists():
+            return pd.DataFrame(columns=["cp", "aid", "is_mule"])
+        a = self.aid(account_id)
+        ids = ",".join(str(int(c)) for c in cps["cp"])
+        return self._q(f"""
+            SELECT cp, aid, is_mule FROM read_parquet(?) WHERE cp IN ({ids}) AND aid <> ?
+            QUALIFY ROW_NUMBER() OVER (PARTITION BY cp ORDER BY is_mule DESC NULLS LAST, aid) <= {per_cp}""",
+                       [self._by_cp.as_posix(), a])
 
     def decisions_path(self) -> Path:
         return self.processed / "decisions.csv"
