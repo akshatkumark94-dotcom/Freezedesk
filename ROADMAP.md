@@ -8,8 +8,8 @@ Every claim in the README links to a run output in `docs/results/`.
 |---|---|---|---|---|---|
 | 0 | Involvement Score (model) | mule score 0-1 plus reasons | arXiv 2610.21314 tree models: ROC-AUC 0.954 / PR-AUC 0.733 / F1 0.680 | 5-fold CV, plus strict fair-cutoff and time split | **beaten** on PR-AUC (0.746) and F1 (0.791) |
 | 0b | Model upgrades (GNN) | graph neural network on the money network | RelGNN: ROC-AUC 0.985 / PR-AUC 0.860 | same CV protocol | planned |
-| 1 | Scores + reasons | out-of-fold score and top-3 reasons for every account | n/a (feeds all modules) | out-of-fold only, no in-sample scores | in progress |
-| 2 | Dashboard / officer workspace | alert queue, investigation, threshold, fairness | status quo: alert lists with no reasons | precision in the top-k alerts; reasons on 100% of alerts | planned |
+| 1 | Scores + reasons | out-of-fold score and top-3 reasons for every account | n/a (feeds all modules) | out-of-fold only, no in-sample scores | **done** |
+| 2 | Dashboard / officer workspace | alert queue, investigation, threshold, fairness | status quo: alert lists with no reasons | precision in the top-k alerts; reasons on 100% of alerts | **done** (v1) |
 | 3 | Money Trail graph | hop-by-hop flow of funds from a flagged account | status quo: manual statement tracing | share of known-mule links found within 2 hops | planned |
 | 4 | Hold Calculator | holds only the tainted amount (FIFO / LIFO / pro-rata) | status quo: whole-account freeze | innocent money held (Rs) vs whole-account freeze on the same cases | planned |
 | 5 | Clock Engine | RBI / MHA deadlines per hold (notice, 20-day reply, 30-day police order, 60-day cap) | status quo: deadlines tracked by hand | 100% of deadlines computed and flagged; simulated missed-deadline rate | planned |

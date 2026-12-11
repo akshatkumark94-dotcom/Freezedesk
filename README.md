@@ -100,7 +100,22 @@ python -m freezedesk.build_features data/raw --cutoff --extra --out data/process
 python -m freezedesk.train data/raw --features data/processed/features_v2.parquet --tag v4
 ```
 
-Outputs go to `reports/` (metrics, SHAP importance) and `models/`.
+Outputs go to `reports/` (metrics, SHAP importance), `models/`, and `data/processed/`
+(out-of-fold predictions plus a score and top-3 reasons for every account).
+
+```bash
+# 4. Open the dashboard in your browser
+pip install -e ".[dashboard]"
+python -m freezedesk.dashboard --tag v4
+```
+
+The dashboard has six pages:
+- **Overview**: headline numbers and the benchmark comparison.
+- **Threshold explorer**: a live trade-off between mules caught and innocent accounts flagged.
+- **Why the model decides**: SHAP signals, and mules vs normal accounts on any signal.
+- **Fairness**: false alarms by gender, branch type, scheme and product.
+- **Alert queue**: ranked accounts with reasons, exportable to CSV.
+- **Account investigation**: score and reasons, money in and out over time, counterparties linked to known mules, and the officer's decision, recorded with a note.
 
 | Command | Purpose |
 |---|---|
@@ -119,7 +134,9 @@ Freezedesk/
 │   ├── inspect_data.py     # dataset summary
 │   ├── build_features.py   # DuckDB pipeline: buckets, signals, graph, cutoff mode
 │   ├── leak_check.py       # leakage diagnostics
-│   └── train.py            # models, evaluation, SHAP, fairness
+│   ├── association.py      # out-of-fold guilt-by-association signals
+│   ├── train.py            # models, CV, SHAP, fairness, per-account scores
+│   └── dashboard/          # Streamlit officer workspace
 ├── docs/
 │   ├── FreezeDesk_Technical_Guide.pdf
 │   ├── img/results.png
@@ -143,7 +160,7 @@ Full plan with the benchmark each module must beat: [ROADMAP.md](ROADMAP.md)
 - [x] Leak check and fair-cutoff evaluation
 - [x] Graph, cash, IP and time-window signals, plus the ensemble
 - [x] Alert-reason and guilt-by-association signals, 5-fold CV; beats the published tree-model benchmark
-- [ ] Results dashboard: flagged accounts with reasons, threshold slider, fairness view
+- [x] Results dashboard: alert queue with reasons, account investigation, threshold explorer, fairness
 - [ ] Graph neural network (GraphSAGE) on the money network
 - [ ] Scoring API (FastAPI) for integration with core banking
 - [ ] Full FreezeDesk workbench: proportional holds, customer notice clocks, audit trail

@@ -1,2 +1,2 @@
-# Installs FreezeDesk and its dependencies (same as: pip install -e .[data])
--e .[data]
+# Installs FreezeDesk with data download and dashboard extras
+-e .[data,dashboard]

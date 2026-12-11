@@ -42,10 +42,10 @@ EXTRA = ["cash_share", "cash_out_amt", "atm_deposit_share", "n_ips", "ip_share",
          "ip_max_accounts", "ip_mean_accounts", "n_small_shared_ips", "cash_out_ratio"]
 
 
-def load(raw: Path, feats: Path = FEATS, drop=()) -> pd.DataFrame:
+def load(raw: Path, feats: Path = FEATS, drop=(), labelled_only=True) -> pd.DataFrame:
     f = pd.read_parquet(feats).drop(columns=[c for c in drop if c], errors="ignore")
     y = pd.read_parquet(raw / "train_labels.parquet", columns=["account_id", "is_mule"])
-    df = f.merge(y, on="account_id", how="inner")
+    df = f.merge(y, on="account_id", how="inner" if labelled_only else "left")
     for c in df.select_dtypes(include=["object", "string"]).columns:
         if c not in ("account_id", "_gender"):
             df[c] = df[c].astype("category")
@@ -147,13 +147,15 @@ def run_split(name, df, tr_idx, te_idx, assoc=None, verbose=True):
         print(f"\n[{name}]")
         print(pd.DataFrame({k: {kk: vv for kk, vv in v.items() if kk != "fairness"}
                             for k, v in out.items()}).to_string())
-    return out, models["xgboost"], te[cols]
+    preds = pd.DataFrame({"account_id": te["account_id"], "is_mule": y, **{k: v for k, v in pt.items()}})
+    return out, models["xgboost"], te[cols], preds
 
 
 def cross_validate(df, assoc, k=5):
-    rows = []
+    rows, oof = [], []
     for f, (a, b) in enumerate(StratifiedKFold(k, shuffle=True, random_state=SEED).split(df, df["is_mule"])):
-        res, _, _ = run_split(f"fold {f + 1}", df, df.index[a], df.index[b], assoc, verbose=False)
+        res, _, _, pr = run_split(f"fold {f + 1}", df, df.index[a], df.index[b], assoc, verbose=False)
+        oof.append(pr.assign(fold=f + 1))
         for m, r in res.items():
             rows.append({"fold": f + 1, "model": m, **{x: r[x] for x in
                          ("roc_auc", "pr_auc", "precision", "recall", "f1", "false_alarm_rate",
@@ -167,8 +169,48 @@ def cross_validate(df, assoc, k=5):
                              for c in ("roc_auc", "pr_auc", "precision", "recall", "f1", "false_alarm_rate")}
                          for m in summary.index})
     print(show.to_string())
-    return {m: {c: {"mean": float(summary.loc[m, (c, "mean")]), "std": float(summary.loc[m, (c, "std")])}
-                for c in summary.columns.levels[0]} for m in summary.index}
+    res = {m: {c: {"mean": float(summary.loc[m, (c, "mean")]), "std": float(summary.loc[m, (c, "std")])}
+               for c in summary.columns.levels[0]} for m in summary.index}
+    return res, pd.concat(oof, ignore_index=True)
+
+
+def top_reasons(model, X, k=3):
+    """Top-k signals pushing each account's score UP (XGBoost SHAP contributions)."""
+    c = model.get_booster().predict(xgb.DMatrix(X, enable_categorical=True), pred_contribs=True)[:, :-1]
+    names = np.array(X.columns)
+    order = np.argsort(-c, axis=1)[:, :k]
+    out = {}
+    for j in range(k):
+        out[f"reason_{j + 1}"] = names[order[:, j]]
+        out[f"reason_{j + 1}_impact"] = np.round(c[np.arange(len(c)), order[:, j]], 4)
+    return pd.DataFrame(out)
+
+
+def final_scores(raw, feats, drop, assoc, oof):
+    """Score every account.
+    Labelled accounts keep their honest out-of-fold score; unlabelled accounts are scored by
+    models trained on all labelled data. Reasons come from the final XGBoost model."""
+    allf = load(raw, feats, drop, labelled_only=False)
+    lab = allf[allf["is_mule"].notna()].reset_index(drop=True)
+    lab["is_mule"] = lab["is_mule"].astype(int)
+    unl = allf[allf["is_mule"].isna()].reset_index(drop=True).assign(is_mule=0)
+    tr, unl = with_assoc(assoc, lab, unl)
+    cols = xcols(tr)
+    tr_, va = train_test_split(tr, test_size=0.15, stratify=tr["is_mule"], random_state=SEED)
+    models = fit_models(tr_[cols], tr_["is_mule"], va[cols], va["is_mule"])
+    ens = lambda X: (models["xgboost"].predict_proba(X)[:, 1] + models["lightgbm"].predict_proba(X)[:, 1]) / 2
+    thr = pick_threshold(va["is_mule"], ens(va[cols]))
+    u = pd.DataFrame({"account_id": unl["account_id"], "is_mule": np.nan,
+                      "score": ens(unl[cols]), "score_source": "final model"})
+    l = oof.rename(columns={"ensemble": "score"})[["account_id", "is_mule", "score"]].assign(
+        score_source="out-of-fold")
+    scores = pd.concat([l, u], ignore_index=True)
+    everyone = pd.concat([tr[["account_id"] + cols], unl[["account_id"] + cols]], ignore_index=True)
+    reasons = pd.concat([everyone[["account_id"]], top_reasons(models["xgboost"], everyone[cols])], axis=1)
+    scores = scores.merge(reasons, on="account_id", how="left")
+    scores["flagged"] = scores["score"] >= thr
+    scores["rank"] = scores["score"].rank(ascending=False, method="first").astype(int)
+    return scores.sort_values("rank").reset_index(drop=True), thr
 
 
 def main():
@@ -195,10 +237,10 @@ def main():
     print(f"{len(df):,} labelled accounts, {int(df.is_mule.sum()):,} mules "
           f"({df.is_mule.mean():.2%}), {len(xcols(df)) + (5 if assoc else 0)} features")
 
-    cv = cross_validate(df, assoc, a.folds)
+    cv, oof = cross_validate(df, assoc, a.folds)
     order = df.sort_values("_open_date").index
     cut = int(len(order) * 0.8)
-    res_time, model, Xte = run_split("time split: newest 20% of accounts", df, order[:cut], order[cut:], assoc)
+    res_time, model, Xte, _ = run_split("time split: newest 20% of accounts", df, order[:cut], order[cut:], assoc)
 
     report = {"features": str(feats), "association": bool(assoc), "dropped": [d for d in drop if d],
               "n_features": int(Xte.shape[1]), "cross_validation": cv, "time_split": res_time,
@@ -214,7 +256,16 @@ def main():
            .sort_values(ascending=False).rename("mean_abs_shap"))
     imp.to_csv(REPORTS / f"shap_importance{sfx}.csv")
     print("\nTop 15 signals (mean |SHAP|):\n" + imp.head(15).to_string())
-    print(f"\nSaved reports/metrics{sfx}.json, reports/shap_importance{sfx}.csv, models/xgb_time_split{sfx}.json")
+    out = Path("data/processed")
+    oof.to_parquet(out / f"oof_predictions{sfx}.parquet", index=False)
+    print("\nScoring every account (final model) ...", flush=True)
+    scores, thr = final_scores(raw, feats, drop, assoc, oof)
+    scores.to_parquet(out / f"scores{sfx}.parquet", index=False)
+    report["final_threshold"] = thr
+    (REPORTS / f"metrics{sfx}.json").write_text(json.dumps(report, indent=2))
+    print(f"  {len(scores):,} accounts scored, {int(scores.flagged.sum()):,} above the alert threshold ({thr:.3f})")
+    print(f"\nSaved reports/metrics{sfx}.json, reports/shap_importance{sfx}.csv, models/xgb_time_split{sfx}.json,\n"
+          f"      data/processed/oof_predictions{sfx}.parquet, data/processed/scores{sfx}.parquet")
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ dependencies = [
 
 [project.optional-dependencies]
 data = ["kaggle>=1.6"]
+dashboard = ["streamlit>=1.50", "plotly>=5.20"]
 dev = ["matplotlib>=3.9", "jupyter"]
 
 [tool.setuptools.packages.find]
