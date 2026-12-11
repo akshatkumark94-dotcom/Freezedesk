@@ -115,13 +115,14 @@ The prepare step precomputes weekly activity, the money-network lookups and the 
 ![Account investigation page](docs/img/dashboard_account.png)
 <sub>Screenshot on synthetic test data.</sub>
 
-The dashboard has six pages, in two sections (Model and Operations):
+The dashboard has seven pages, in two sections (Model and Operations):
 - **Overview**: headline numbers, the benchmark comparison, score separation and accounts by risk band.
+- **Compare runs**: every trained run side by side (ROC-AUC, PR-AUC with fold spread, F1, time split), PR curves overlaid, against the paper's numbers.
 - **Threshold explorer**: a live trade-off between mules caught and innocent accounts flagged.
 - **Why the model decides**: SHAP signals, and mules vs normal accounts on any signal.
 - **Fairness**: false alarms by gender, branch type, scheme and product.
-- **Alert queue**: ranked accounts with reasons, exportable to CSV.
-- **Account investigation**: a score gauge, the top reasons in plain English, weekly money in and out, a drawing of the money network (shared counterparties and known mules), and the officer's decision, recorded with a note.
+- **Alert queue**: ranked accounts with reasons and case status (Open, Escalated, Cleared), filterable and exportable to CSV.
+- **Account investigation**: a score gauge, the top reasons in plain English, weekly money in and out, a drawing of the money network (shared counterparties and known mules), a money trail that follows shared counterparties two steps out to known mules, the officer's decision (which updates the case status), and a one-page PDF case report.
 
 | Command | Purpose |
 |---|---|

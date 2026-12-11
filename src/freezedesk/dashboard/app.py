@@ -4,6 +4,7 @@ Run:  python -m freezedesk.dashboard.prepare --tag v4     (once per model run)
       python -m freezedesk.dashboard --tag v4
 """
 import argparse
+import json
 import math
 import sys
 from datetime import datetime
@@ -16,7 +17,8 @@ import plotly.io as pio
 import streamlit as st
 from sklearn.metrics import precision_recall_curve
 
-from freezedesk.dashboard.data import Store, friendly, tags
+from freezedesk.dashboard.data import Store, case_status, friendly, tags
+from freezedesk.dashboard.report import case_report
 
 # ---------------------------------------------------------------- look and feel
 INK, MUTED, LINE, SURFACE = "#0f172a", "#64748b", "#e2e8f0", "#ffffff"
@@ -98,6 +100,15 @@ def cards(items):
     st.markdown(f'<div class="fd-cards">{html}</div>', unsafe_allow_html=True)
 
 
+STATUS_COL = {"Open": (BLUE, "#dbeafe"), "In review": (AMBER, "#fef3c7"), "Escalated": (RED, "#fee2e2"),
+              "Cleared": (GREEN, "#dcfce7")}
+
+
+def status_chip(status):
+    fg, bg = STATUS_COL.get(status, (MUTED, "#f1f5f9"))
+    return f'<span class="fd-chip" style="color:{fg}; background:{bg}">{status}</span>'
+
+
 def chip(band):
     fg, bg = BAND.get(band, (MUTED, "#f1f5f9"))
     return f'<span class="fd-chip" style="color:{fg}; background:{bg}">{band} risk</span>'
@@ -128,6 +139,8 @@ def cached(tag, kind, key):
         return S.weekly(key)
     if kind == "cps":
         return S.counterparties(key)
+    if kind == "trail":
+        return S.trail(key)
     raise ValueError(kind)
 
 
@@ -344,33 +357,47 @@ def page_fairness():
 def page_queue():
     hero("Alert queue", "Highest risk first. Pick a row to open the investigation.",
          [f"threshold {THR:.2f}"])
-    a, b, c3 = st.columns([1.2, 1.4, 1])
+    a, s2, b, c3 = st.columns([1.1, 1.5, 1.2, 0.8])
     who = a.segmented_control("Accounts", ["All", "New cases", "Labelled"], default="All")
+    want = s2.segmented_control("Case status", ["Open", "Escalated", "Cleared", "All"], default="Open",
+                                help="Open = no decision yet, or marked 'review further'.")
     schemes = sorted(Q["scheme_code"].dropna().astype(str).unique())
     pick = b.multiselect("Scheme", schemes, placeholder="All schemes")
     n = c3.number_input("Show top", 10, 5000, 300, 50)
+    cs = case_status(S.decisions_path())
     q = Q.assign(band=Q_band)
-    q = q[q.score >= THR]
+    q = q[q.score >= THR].merge(cs, on="account_id", how="left")
+    q["status"] = q["status"].fillna("Open")
+    all_q = q
+    if want == "Open":
+        q = q[q.status.isin(["Open", "In review"])]
+    elif want in ("Escalated", "Cleared"):
+        q = q[q.status == want]
     if who == "New cases":
         q = q[q.is_mule.isna()]
     elif who == "Labelled":
         q = q[q.is_mule.notna()]
     if pick:
         q = q[q.scheme_code.astype(str).isin(pick)]
-    cards([("Accounts in queue", f"{len(q):,}", "above threshold", RED),
-           ("New cases", f"{int(q.is_mule.isna().sum()):,}", "no label yet", BLUE),
-           ("Confirmed mules among labelled", f"{q.is_mule.mean():.0%}" if q.is_mule.notna().any() else "—",
+    sc = all_q.status.value_counts()
+    cards([("Open cases", f"{int(sc.get('Open', 0) + sc.get('In review', 0)):,}",
+            f"{int(sc.get('In review', 0)):,} in review", BLUE),
+           ("Escalated", f"{int(sc.get('Escalated', 0)):,}", "sent for action", RED),
+           ("Cleared", f"{int(sc.get('Cleared', 0)):,}", "no action needed", GREEN),
+           ("Mules among labelled flags", f"{all_q.is_mule.mean():.0%}" if all_q.is_mule.notna().any() else "—",
             "precision on known cases", TEAL)])
     show = q.head(int(n)).copy()
     show["reasons"] = show.reason_1.map(friendly) + " · " + show.reason_2.map(friendly)
     show["label"] = show.is_mule.map({1.0: "mule", 0.0: "normal"}).fillna("new")
-    view = show[["rank", "account_id", "score", "reasons", "account_age_days", "scheme_code", "label"]]
-    ev = st.dataframe(view, hide_index=True, width="stretch", height=480, on_select="rerun",
+    view = show[["rank", "account_id", "score", "status", "reasons", "account_age_days", "scheme_code", "label"]]
+    ev = st.dataframe(view, hide_index=True, width="stretch", height=min(480, 38 + 35 * max(len(view), 1)),
+                      on_select="rerun",
                       selection_mode="single-row", key="queue_table",
                       column_config={
                           "rank": st.column_config.NumberColumn("Rank", format="%d", width="small"),
                           "account_id": st.column_config.TextColumn("Account"),
                           "score": st.column_config.ProgressColumn("Mule score", min_value=0, max_value=1, format="%.3f"),
+                          "status": st.column_config.TextColumn("Status", width="small"),
                           "reasons": st.column_config.TextColumn("Top reasons", width="large"),
                           "account_age_days": st.column_config.NumberColumn("Age (days)", format="localized"),
                           "scheme_code": st.column_config.TextColumn("Scheme"),
@@ -429,6 +456,126 @@ def network_figure(acc, cps, ego, labels):
     return fig
 
 
+def trail_figure(acc, edges, labels):
+    """Layered drawing: this account | counterparties | accounts | counterparties | accounts."""
+    a0 = f"A{Store.aid(acc)}"
+    level = {a0: 0}
+    mule = {}
+    for e in edges.itertuples():
+        level.setdefault(e.src, e.level - 1)
+        level.setdefault(e.dst, e.level)
+        if pd.notna(e.is_mule):
+            mule[e.dst] = int(e.is_mule)
+    cols = {}
+    for n_, l in level.items():
+        cols.setdefault(l, []).append(n_)
+    pos = {}
+    for l, ns in cols.items():
+        ns.sort(key=lambda x: (-mule.get(x, -1), x))
+        for i, n_ in enumerate(ns):
+            pos[n_] = (l, (i - (len(ns) - 1) / 2) / max(len(ns), 1))
+    ex, ey = [], []
+    for e in edges.itertuples():
+        (x0, y0), (x1, y1) = pos[e.src], pos[e.dst]
+        ex += [x0, x1, None]; ey += [y0, y1, None]
+    fig = go.Figure(go.Scatter(x=ex, y=ey, mode="lines", line=dict(color="#cbd5e1", width=1), hoverinfo="skip",
+                               showlegend=False))
+
+    def name(n_):
+        return f"Counterparty {n_[1:]}" if n_.startswith("C") else labels.get(int(n_[1:]), f"#{n_[1:]}")
+    groups = [("Counterparty", lambda n_: n_.startswith("C"), AMBER, "diamond", 11),
+              ("Known mule", lambda n_: n_.startswith("A") and mule.get(n_) == 1, RED, "circle", 11),
+              ("Known normal", lambda n_: n_.startswith("A") and mule.get(n_) == 0 and n_ != a0, TEAL, "circle", 10),
+              ("Unlabelled", lambda n_: n_.startswith("A") and n_ not in mule and n_ != a0, "#cbd5e1", "circle", 10)]
+    for gname, test, col, sym, size in groups:
+        ns = [n_ for n_ in pos if test(n_)]
+        if ns:
+            fig.add_trace(go.Scatter(x=[pos[n_][0] for n_ in ns], y=[pos[n_][1] for n_ in ns], mode="markers",
+                                     name=gname, hovertext=[name(n_) for n_ in ns], hoverinfo="text",
+                                     marker=dict(symbol=sym, size=size, color=col, line=dict(color="white", width=1.5))))
+    fig.add_trace(go.Scatter(x=[0], y=[0], mode="markers", name="This account", hovertext=[acc], hoverinfo="text",
+                             marker=dict(size=22, color=BLUE, line=dict(color="white", width=3))))
+    fig.update_xaxes(tickvals=[0, 1, 2, 3, 4], ticktext=["This account", "Its counterparties", "Accounts 1 step out",
+                                                        "Their counterparties", "Accounts 2 steps out"],
+                     range=[-0.3, 4.3], showline=False)
+    fig.update_yaxes(visible=False, range=[-0.55, 0.55])
+    fig.update_layout(legend=dict(orientation="h", y=1.06))
+    return fig
+
+
+@st.cache_data(show_spinner=False)
+def run_summary(processed, run_tags):
+    rows, curves = [], {}
+    for t in run_tags:
+        sfx = f"_{t}" if t else ""
+        try:
+            m = json.loads((Path("reports") / f"metrics{sfx}.json").read_text())
+            o = pd.read_parquet(Path(processed) / f"oof_predictions{sfx}.parquet", columns=["is_mule", "ensemble"])
+        except (FileNotFoundError, KeyError):
+            continue
+        cv = m["cross_validation"]["ensemble"]
+        ts = m.get("time_split", {}).get("ensemble", {})
+        rows.append({"run": t, "features": Path(m["features"]).stem, "signals": m.get("n_features"),
+                     "graph": "yes" if m.get("association") else "no",
+                     "roc": cv["roc_auc"]["mean"], "roc_sd": cv["roc_auc"]["std"],
+                     "pr": cv["pr_auc"]["mean"], "pr_sd": cv["pr_auc"]["std"],
+                     "f1": cv.get("f1", {}).get("mean"), "prec": cv.get("precision", {}).get("mean"),
+                     "rec": cv.get("recall", {}).get("mean"),
+                     "held": cv.get("innocent_accounts_held", {}).get("mean"),
+                     "ts_pr": ts.get("pr_auc"), "ts_prec": ts.get("precision")})
+        pr, rc, _ = precision_recall_curve(o["is_mule"], o["ensemble"])
+        step = max(len(pr) // 400, 1)
+        curves[t] = (rc[::step], pr[::step])
+    return pd.DataFrame(rows), curves
+
+
+def page_compare():
+    hero("Compare runs", "Every trained model run side by side, all measured the same way (5-fold cross-validation).")
+    df, curves = run_summary(str(PROC), tuple(available))
+    if df.empty:
+        st.info("No runs with metrics found.")
+        return
+    best = df.loc[df.pr.idxmax()]
+    lgb = PAPER["LightGBM"][1]
+    cards([("Runs", f"{len(df)}", ", ".join(df.run), SLATE),
+           ("Best PR-AUC", f"{best.pr:.3f}", f"run {best.run}", BLUE),
+           ("vs paper LightGBM", f"{best.pr - lgb:+.3f}", f"paper {lgb:.3f}", GREEN if best.pr > lgb else AMBER),
+           (("Ahead of graph model" if best.pr > PAPER["RelGNN (GNN)"][1] else "Gap to graph model"),
+            f"{abs(PAPER['RelGNN (GNN)'][1] - best.pr):.3f}", "RelGNN PR-AUC 0.860", SLATE)])
+    pal = [BLUE, AMBER, TEAL, "#7c3aed", "#db2777", SLATE]
+    a, b = st.columns(2, gap="large")
+    with a, st.container(border=True):
+        st.markdown("##### PR-AUC by run (with spread across folds)")
+        fig = go.Figure(go.Bar(x=df.run, y=df.pr, error_y=dict(type="data", array=df.pr_sd, color=MUTED),
+                               marker_color=[pal[i % len(pal)] for i in range(len(df))],
+                               text=df.pr.map("{:.3f}".format), textposition="outside",
+                               hovertemplate="%{x}<br>PR-AUC %{y:.3f}<extra></extra>"))
+        for nm, (_, prv, _) in PAPER.items():
+            if nm != "XGBoost":
+                fig.add_hline(y=prv, line_dash="dot", line_color=MUTED, annotation_text=f"paper {nm} {prv:.3f}",
+                              annotation_position="top right")
+        fig.update_layout(yaxis_range=[0, 1.1], yaxis_title="PR-AUC", showlegend=False)
+        chart(fig)
+    with b, st.container(border=True):
+        st.markdown("##### Precision vs recall")
+        fig = go.Figure()
+        for i, (t, (rc, pr)) in enumerate(curves.items()):
+            fig.add_trace(go.Scatter(x=rc, y=pr, mode="lines", name=t, line=dict(color=pal[i % len(pal)], width=2),
+                                     hovertemplate=t + "<br>recall %{x:.2f}<br>precision %{y:.2f}<extra></extra>"))
+        fig.update_layout(xaxis_title="Recall", yaxis_title="Precision", xaxis_range=[0, 1], yaxis_range=[0, 1.02])
+        chart(fig)
+    st.markdown("##### Full comparison")
+    pct = lambda c: st.column_config.ProgressColumn(c, min_value=0, max_value=1, format="%.3f")  # noqa: E731
+    st.dataframe(df, hide_index=True, width="stretch", column_config={
+        "run": "Run", "features": "Feature set", "signals": "Signals", "graph": "Graph signals",
+        "roc": pct("ROC-AUC"), "roc_sd": st.column_config.NumberColumn("± ROC", format="%.3f"),
+        "pr": pct("PR-AUC"), "pr_sd": st.column_config.NumberColumn("± PR", format="%.3f"),
+        "f1": pct("F1"), "prec": pct("Precision"), "rec": pct("Recall"),
+        "held": st.column_config.NumberColumn("Innocent held / fold", format="%.0f"),
+        "ts_pr": pct("Time-split PR-AUC"), "ts_prec": pct("Time-split precision")})
+    st.caption("Higher PR-AUC is the main goal: it measures how well rare mules are found without flagging innocents.")
+
+
 def reason_text(col, value, impact):
     v = fmt(value)
     return (f'<div class="fd-reason"><b>{friendly(col)}</b> is <b>{v}</b><br>'
@@ -451,10 +598,18 @@ def page_investigate():
     r = row.iloc[0]
     band = band_of(r.score, THR)
     label = {1.0: "Known mule", 0.0: "Known normal"}.get(r.is_mule, "Unlabelled")
+    cs = case_status(S.decisions_path())
+    cs = cs[cs.account_id == acc]
+    status = cs.status.iloc[0] if len(cs) else "Open"
     st.markdown(f'<div class="fd-hero"><div><h1>{acc}</h1><p>{label} · rank #{int(r["rank"]):,} of '
                 f'{len(Q):,} · {r.get("scheme_code", "")} · branch {fmt(r.get("_branch"))}</p></div>'
-                f'<div>{chip(band)}</div></div>', unsafe_allow_html=True)
+                f'<div>{status_chip(status)} {chip(band)}</div></div>', unsafe_allow_html=True)
+    if st.session_state.pop("recorded", None):
+        st.toast("Decision recorded", icon=":material/check_circle:")
     f = cached(tag, "profile", acc)
+    w = cached(tag, "weekly", acc)
+    cps = cached(tag, "cps", acc)
+    tr = cached(tag, "trail", acc)
 
     a, b, c = st.columns([1, 1.3, 1.2], gap="medium")
     with a, st.container(border=True, height=330):
@@ -482,7 +637,6 @@ def page_investigate():
     left, right = st.columns([1.3, 1], gap="large")
     with left, st.container(border=True):
         st.markdown("##### Money in and out, per week")
-        w = cached(tag, "weekly", acc)
         if w.empty:
             st.caption("No transaction history found for this account.")
         else:
@@ -506,7 +660,6 @@ def page_investigate():
                    ("Transactions", f"{int(w.n.sum()):,}", f"busiest week {int(w.n.max()):,}", SLATE)])
     with right, st.container(border=True):
         st.markdown("##### Money network")
-        cps = cached(tag, "cps", acc)
         if cps.empty:
             st.caption("No shared counterparties found for this account.")
         else:
@@ -519,6 +672,27 @@ def page_investigate():
                 st.warning(f"{risky} of its counterparties also deal with known mules.", icon=":material/hub:")
             else:
                 st.caption("None of its counterparties are shared with known mules.")
+
+    with st.container(border=True):
+        st.markdown("##### Money trail: two steps out")
+        st.caption("Follows shared counterparties to other accounts, then their counterparties to a second ring. "
+                   "Counterparties used by more than 500 accounts (big merchants, utilities) are skipped.")
+        if tr["edges"].empty:
+            st.caption("No shared counterparties to follow.")
+        else:
+            cards([("1 step out", f"{tr['hop1']:,}", "accounts sharing a counterparty", BLUE),
+                   ("Known mules, 1 step", f"{tr['hop1_mules']:,}", "direct link", RED if tr["hop1_mules"] else SLATE),
+                   ("2 steps out", f"{tr['hop2']:,}", "accounts in the explored part", BLUE),
+                   ("Known mules, 2 steps", f"{tr['hop2_mules']:,}", "indirect link", AMBER if tr["hop2_mules"] else SLATE)])
+            chart(trail_figure(acc, tr["edges"], aid_labels(tag)), 460)
+            if len(tr["paths"]):
+                lab = aid_labels(tag)
+                pth = tr["paths"].assign(path=lambda d: [
+                    f"{acc} → CP {r.cp1} → {lab.get(r.hop1_aid, r.hop1_aid)} → CP {r.cp2} → {lab.get(r.mule_aid, r.mule_aid)}"
+                    for r in d.itertuples()])
+                st.markdown("**Paths to known mules two steps away**")
+                st.dataframe(pth[["path"]], hide_index=True, width="stretch",
+                             column_config={"path": st.column_config.TextColumn("Path", width="large")})
 
     with st.expander("Counterparty table", icon=":material/table:"):
         if not cps.empty:
@@ -536,30 +710,45 @@ def page_investigate():
                                             default="Review further")
             note = st.text_area("Reason / note", height=80)
             if st.form_submit_button("Record decision", type="primary", icon=":material/gavel:"):
+                decision = decision or "Review further"
                 rec = pd.DataFrame([{"time": datetime.now().isoformat(timespec="seconds"), "account_id": acc,
                                      "score": round(float(r.score), 4), "officer": officer, "decision": decision,
                                      "note": note, "model_run": tag}])
                 path = S.decisions_path()
                 rec.to_csv(path, mode="a", header=not path.exists(), index=False)
-                st.toast("Decision recorded", icon=":material/check_circle:")
+                st.session_state.recorded = True
+                st.rerun()
         path = S.decisions_path()
+        hist = pd.DataFrame()
         if path.exists():
             hist = pd.read_csv(path)
             hist = hist[hist.account_id == acc]
             if len(hist):
                 st.dataframe(hist, hide_index=True, width="stretch")
 
+    prof = [k for k in ("account_age_days", "days_since_kyc", "regular_credit_share", "n_cp", "n_senders",
+                        "max_gap_days", "days_since_mobile_update", "out_in_ratio") if k in f]
+    pdf = case_report(
+        account_id=acc, run=tag, score=float(r.score), band=band, threshold=THR, rank=int(r["rank"]), total=len(Q),
+        label=label, reasons=[(friendly(r[f"reason_{i}"]), fmt(f.get(r[f"reason_{i}"])), float(r[f"reason_{i}_impact"]))
+                              for i in (1, 2, 3) if pd.notna(r.get(f"reason_{i}"))],
+        profile=[(friendly(k), fmt(f.get(k))) for k in prof], weekly=w, counterparties=cps,
+        trail=None if tr["edges"].empty else tr, decisions=hist)
+    st.download_button("Download case report (PDF)", pdf, f"case_{acc}.pdf", "application/pdf",
+                       type="primary", icon=":material/picture_as_pdf:")
+
 
 PAGES = {
     "overview": st.Page(page_overview, title="Overview", icon=":material/dashboard:", default=True),
     "threshold": st.Page(page_threshold, title="Threshold explorer", icon=":material/tune:", url_path="threshold"),
     "signals": st.Page(page_signals, title="Why the model decides", icon=":material/insights:", url_path="signals"),
+    "compare": st.Page(page_compare, title="Compare runs", icon=":material/compare_arrows:", url_path="compare"),
     "fairness": st.Page(page_fairness, title="Fairness", icon=":material/balance:", url_path="fairness"),
     "queue": st.Page(page_queue, title="Alert queue", icon=":material/notifications_active:", url_path="queue"),
     "investigate": st.Page(page_investigate, title="Account investigation", icon=":material/person_search:",
                            url_path="account"),
 }
-nav = st.navigation({"Model": [PAGES[k] for k in ("overview", "threshold", "signals", "fairness")],
+nav = st.navigation({"Model": [PAGES[k] for k in ("overview", "compare", "threshold", "signals", "fairness")],
                      "Operations": [PAGES["queue"], PAGES["investigate"]]})
 with st.sidebar:
     st.divider()

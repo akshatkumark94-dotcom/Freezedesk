@@ -4,7 +4,6 @@ import re
 from pathlib import Path
 
 import duckdb
-import numpy as np
 import pandas as pd
 
 FRIENDLY = {
@@ -165,3 +164,83 @@ class Store:
 
     def decisions_path(self) -> Path:
         return self.processed / "decisions.csv"
+
+    def case_status(self) -> pd.DataFrame:
+        """Latest officer decision per account -> case status."""
+        return case_status(self.decisions_path())
+
+    def trail(self, account_id: str, first_cps: int = 8, per_cp: int = 4, expand: int = 8,
+              second_cps: int = 2, max_deg: int = 500) -> dict:
+        """Follow money two steps out: account -> counterparty -> account -> counterparty -> account.
+
+        Counterparties used by more than `max_deg` accounts (big merchants, utilities) are skipped:
+        sharing them says nothing. Returns edges plus counts of known mules at each step.
+        """
+        empty = {"edges": pd.DataFrame(columns=["src", "dst", "level"]), "hop1": 0, "hop1_mules": 0,
+                 "hop2": 0, "hop2_mules": 0, "paths": pd.DataFrame()}
+        if not (self.has_network and self._by_cp.exists()):
+            return empty
+        a = self.aid(account_id)
+        bya, byc, cst = self._by_aid.as_posix(), self._by_cp.as_posix(), self._cp_stats.as_posix()
+        con = duckdb.connect()
+        try:
+            con.execute(f"""CREATE TEMP TABLE c1 AS
+                SELECT m.cp, s.deg, s.mules FROM (SELECT cp FROM read_parquet('{bya}') WHERE aid = {a}) m
+                JOIN read_parquet('{cst}') s USING (cp) WHERE s.deg BETWEEN 2 AND {max_deg}""")
+            if con.execute("SELECT COUNT(*) FROM c1").fetchall()[0][0] == 0:
+                return empty
+            ids1 = ",".join(str(r[0]) for r in con.execute("SELECT cp FROM c1").fetchall())
+            con.execute(f"""CREATE TEMP TABLE a1 AS SELECT cp, aid, is_mule FROM read_parquet('{byc}')
+                            WHERE cp IN ({ids1}) AND aid <> {a}""")
+            hop1, hop1_m = con.execute("SELECT COUNT(DISTINCT aid), COUNT(DISTINCT CASE WHEN is_mule = 1 THEN aid END) "
+                                       "FROM a1").fetchall()[0]
+            # strongest links first: counterparties with known mules, then the most shared
+            con.execute(f"CREATE TEMP TABLE c1t AS SELECT * FROM c1 ORDER BY mules DESC, deg DESC LIMIT {first_cps}")
+            con.execute(f"""CREATE TEMP TABLE a1t AS SELECT a1.* FROM a1 JOIN c1t USING (cp)
+                QUALIFY ROW_NUMBER() OVER (PARTITION BY a1.cp ORDER BY is_mule DESC NULLS LAST, aid) <= {per_cp}""")
+            con.execute(f"""CREATE TEMP TABLE ex AS SELECT aid, MAX(COALESCE(is_mule, -1)) AS m FROM a1t
+                            GROUP BY aid ORDER BY m DESC, aid LIMIT {expand}""")
+            ex_ids = ",".join(str(r[0]) for r in con.execute("SELECT aid FROM ex").fetchall()) or "-1"
+            con.execute(f"""CREATE TEMP TABLE c2 AS
+                SELECT p.aid AS via, p.cp, s.deg, s.mules FROM read_parquet('{bya}') p
+                JOIN read_parquet('{cst}') s USING (cp)
+                WHERE p.aid IN ({ex_ids}) AND s.deg BETWEEN 2 AND {max_deg} AND p.cp NOT IN ({ids1})""")
+            con.execute(f"""CREATE TEMP TABLE c2t AS SELECT * FROM c2
+                QUALIFY ROW_NUMBER() OVER (PARTITION BY via ORDER BY mules DESC, deg DESC) <= {second_cps}""")
+            ids2 = ",".join(str(r[0]) for r in con.execute("SELECT DISTINCT cp FROM c2t").fetchall()) or "-1"
+            con.execute(f"""CREATE TEMP TABLE a2 AS SELECT cp, aid, is_mule FROM read_parquet('{byc}')
+                            WHERE cp IN ({ids2}) AND aid <> {a} AND aid NOT IN (SELECT aid FROM a1)""")
+            hop2, hop2_m = con.execute("SELECT COUNT(DISTINCT aid), COUNT(DISTINCT CASE WHEN is_mule = 1 THEN aid END) "
+                                       "FROM a2").fetchall()[0]
+            con.execute(f"""CREATE TEMP TABLE a2t AS SELECT * FROM a2
+                QUALIFY ROW_NUMBER() OVER (PARTITION BY cp ORDER BY is_mule DESC NULLS LAST, aid) <= {per_cp - 1}""")
+            edges = con.execute(f"""
+                SELECT 'A{a}' AS src, 'C' || cp AS dst, 1 AS level, NULL::INT AS is_mule FROM c1t
+                UNION ALL SELECT 'C' || cp, 'A' || aid, 2, is_mule FROM a1t
+                UNION ALL SELECT 'A' || via, 'C' || cp, 3, NULL FROM c2t
+                UNION ALL SELECT 'C' || cp, 'A' || aid, 4, is_mule FROM a2t""").df()
+            paths = con.execute("""
+                SELECT c2t.via AS hop1_aid, a1t.cp AS cp1, c2t.cp AS cp2, a2t.aid AS mule_aid
+                FROM a2t JOIN c2t USING (cp) JOIN a1t ON a1t.aid = c2t.via
+                WHERE a2t.is_mule = 1
+                QUALIFY ROW_NUMBER() OVER (PARTITION BY a2t.aid ORDER BY a1t.cp) = 1
+                LIMIT 20""").df()
+        finally:
+            con.close()
+        return {"edges": edges, "hop1": int(hop1), "hop1_mules": int(hop1_m), "hop2": int(hop2),
+                "hop2_mules": int(hop2_m), "paths": paths}
+
+
+STATUS = {"Review further": "In review", "Escalate": "Escalated", "No action": "Cleared"}
+
+
+def case_status(path: Path) -> pd.DataFrame:
+    cols = ["account_id", "status", "decided_by", "decided_at"]
+    if not path.exists():
+        return pd.DataFrame(columns=cols)
+    d = pd.read_csv(path)
+    if d.empty:
+        return pd.DataFrame(columns=cols)
+    d = d.sort_values("time").groupby("account_id").tail(1)
+    d["status"] = d["decision"].map(STATUS).fillna("In review")
+    return d.rename(columns={"officer": "decided_by", "time": "decided_at"})[cols]
