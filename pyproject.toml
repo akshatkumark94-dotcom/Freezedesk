@@ -21,6 +21,7 @@ dependencies = [
 
 [project.optional-dependencies]
 data = ["kaggle>=1.6"]
+boost = ["catboost>=1.2", "optuna>=3.5"]
 dashboard = ["streamlit>=1.50", "plotly>=5.20", "reportlab>=4.0"]
 dev = ["matplotlib>=3.9", "jupyter"]
 

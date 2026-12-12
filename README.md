@@ -98,7 +98,16 @@ python -m freezedesk.build_features data/raw --cutoff --extra --out data/process
 
 # 3. Train and evaluate
 python -m freezedesk.train data/raw --features data/processed/features_v2.parquet --tag v4
+
+# 3b. Stronger run: two-step network signals + CatBoost + Optuna tuning
+pip install -e ".[boost]"
+python -m freezedesk.train data/raw --features data/processed/features_v2.parquet --tag v5 --tune 30
 ```
+
+The v5 options:
+- **Two-step network signals** (on by default): known mules that share a small counterparty with the account, an Adamic-Adar weighted mule count, and mule exposure one ring further out. All are computed out-of-fold, like the other association signals. A label-shuffle test drops the score to the base rate, so they do not leak labels.
+- **CatBoost** joins XGBoost and LightGBM. The ensemble keeps all three unless dropping one clearly helps on *validation* data.
+- **`--tune N`** runs Optuna (N trials per model) on the oldest 80% of accounts only, so the time-split test stays untouched. Parameters are saved to `reports/params_<tag>.json`, and `--params` reuses them.
 
 Outputs go to `reports/` (metrics, SHAP importance), `models/`, and `data/processed/`
 (out-of-fold predictions plus a score and top-3 reasons for every account).
@@ -130,7 +139,7 @@ The dashboard is a formal officer console (navy top bar with the model run, thre
 | `python -m freezedesk.inspect_data data/raw` | summarise every table: columns, sample rows and codes |
 | `python -m freezedesk.build_features ...` | raw data to one feature row per account. Options: `--cutoff`, `--extra`, `--memory 3GB`, `--threads 2` |
 | `python -m freezedesk.leak_check data/raw` | test whether scores depend on post-flag inactivity |
-| `python -m freezedesk.train ...` | train XGBoost, LightGBM and the ensemble; write metrics, SHAP and fairness. Options: `--tag`, `--drop-extra` |
+| `python -m freezedesk.train ...` | train XGBoost, LightGBM, CatBoost and the ensemble; write metrics, SHAP and fairness. Options: `--tag`, `--drop-extra`, `--tune N`, `--params FILE`, `--models`, `--no-two-step` |
 
 ---
 

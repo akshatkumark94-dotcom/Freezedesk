@@ -1,2 +1,2 @@
 # Installs FreezeDesk with data download and dashboard extras
--e .[data,dashboard]
+-e .[data,dashboard,boost]
