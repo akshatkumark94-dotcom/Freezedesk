@@ -1,0 +1,16 @@
+v5 run (features_full + two-step network signals + CatBoost), 5-fold CV, out-of-fold blend table
+
+combination                       ROC-AUC    +/-   PR-AUC    +/-
+average: xgboost + lightgbm        0.9512 0.0063   0.7442 0.0182
+lightgbm alone                     0.9501 0.0065   0.7410 0.0231
+average of all                     0.9514 0.0067   0.7409 0.0150
+average: lightgbm + catboost       0.9513 0.0066   0.7399 0.0151
+rank average of all                0.9512 0.0060   0.7393 0.0151
+ensemble as trained                0.9503 0.0069   0.7384 0.0187
+xgboost alone                      0.9508 0.0063   0.7379 0.0160
+average: xgboost + catboost        0.9514 0.0068   0.7343 0.0153
+catboost alone                     0.9509 0.0063   0.7271 0.0182
+
+Verdict: no gain over v4 (PR-AUC 0.7455 +/- 0.0209). The rule fixed in advance (average of all) gives 0.7409.
+Two-step signals add nothing (xgboost+lightgbm 0.7442 vs v4 0.7455); CatBoost is the weakest model alone.
+Tree models plateau at about 0.745; the next gain needs a graph neural network.
