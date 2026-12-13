@@ -110,6 +110,19 @@ The v5 options:
 - **`python -m freezedesk.blend --tag v5`** recomputes cross-validation scores for every way of combining the models from the saved out-of-fold predictions, with no retraining.
 - **`--tune N`** runs Optuna (N trials per model) on the oldest 80% of accounts only, so the time-split test stays untouched. Parameters are saved to `reports/params_<tag>.json`, and `--params` reuses them.
 
+```bash
+# 3c. Graph neural network on the money network (CPU, about 2.5 GB RAM)
+pip install -e ".[gnn]"
+python -m freezedesk.gnn data/raw --features data/processed/features_v2.parquet --tag g1 --trees-tag v4
+```
+
+The GNN (`gnn.py`, pure PyTorch, no extra graph library):
+- **Graph:** accounts linked through counterparties shared by 2 to 500 accounts (bigger hubs such as merchants are dropped, `--max-deg`).
+- **Model:** GraphSAGE-style message passing. In each of two rounds an account averages what the accounts it shares counterparties with look like, and mixes that with its own features. Inputs are the account features only: no labels and no association signals.
+- **Same folds as the trees** (same split and seed), so `--trees-tag` blends the two account by account. The blend rule is fixed in advance: an equal-weight rank average of the GNN and the tree ensemble. Early stopping uses a slice of each training fold, never the test fold.
+- **Leak test:** with shuffled labels the GNN scores PR-AUC 0.04 to 0.06 against a base rate of 0.027.
+- Writes `data/processed/gnn_oof_<tag>.parquet`, `gnn_scores_<tag>.parquet` (unlabelled accounts) and `reports/metrics_gnn_<tag>.json`.
+
 Outputs go to `reports/` (metrics, SHAP importance), `models/`, and `data/processed/`
 (out-of-fold predictions plus a score and top-3 reasons for every account).
 
@@ -140,6 +153,7 @@ The dashboard is a formal officer console (navy top bar with the model run, thre
 | `python -m freezedesk.inspect_data data/raw` | summarise every table: columns, sample rows and codes |
 | `python -m freezedesk.build_features ...` | raw data to one feature row per account. Options: `--cutoff`, `--extra`, `--memory 3GB`, `--threads 2` |
 | `python -m freezedesk.leak_check data/raw` | test whether scores depend on post-flag inactivity |
+| `python -m freezedesk.gnn ...` | graph neural network, same folds as the trees, optional blend. Options: `--trees-tag`, `--hidden`, `--layers`, `--epochs`, `--seeds`, `--max-deg`, `--threads` |
 | `python -m freezedesk.train ...` | train XGBoost, LightGBM, CatBoost and the ensemble; write metrics, SHAP and fairness. Options: `--tag`, `--drop-extra`, `--tune N`, `--params FILE`, `--models`, `--no-two-step` |
 
 ---
@@ -154,6 +168,8 @@ Freezedesk/
 │   ├── leak_check.py       # leakage diagnostics
 │   ├── association.py      # out-of-fold guilt-by-association signals
 │   ├── train.py            # models, CV, SHAP, fairness, per-account scores
+│   ├── blend.py            # rescore saved out-of-fold predictions
+│   ├── gnn.py              # graph neural network on the money network
 │   └── dashboard/          # Streamlit officer workspace
 ├── docs/
 │   ├── FreezeDesk_Technical_Guide.pdf
@@ -164,7 +180,7 @@ Freezedesk/
 └── requirements.txt
 ```
 
-**Stack:** Python · DuckDB · pandas · NumPy · PyArrow · scikit-learn · XGBoost · LightGBM · Streamlit · Plotly
+**Stack:** Python · DuckDB · pandas · NumPy · PyArrow · scikit-learn · XGBoost · LightGBM · PyTorch · Streamlit · Plotly
 
 ---
 
