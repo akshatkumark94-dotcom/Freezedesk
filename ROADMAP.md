@@ -8,7 +8,7 @@ Every claim in the README links to a run output in `docs/results/`.
 |---|---|---|---|---|---|
 | 0 | Involvement Score (model) | mule score 0-1 plus reasons | arXiv 2610.21314 tree models: ROC-AUC 0.954 / PR-AUC 0.733 / F1 0.680 | 5-fold CV, plus strict fair-cutoff and time split | **beaten** on PR-AUC (0.746) and F1 (0.791) |
 | 0a | Model upgrades (two-step signals, CatBoost, Optuna) | stronger tree ensemble | our v4: PR-AUC 0.746; target 0.77-0.78 | same CV protocol, plus time split | tested: no gain (PR-AUC 0.741 vs v4 0.746, within noise), see docs/results/v5_twostep_catboost_cv.txt |
-| 0b | Model upgrades (GNN) | graph neural network on the money network | RelGNN: ROC-AUC 0.985 / PR-AUC 0.860 | same CV protocol | built (`gnn.py`), waiting for real-data run |
+| 0b | Model upgrades (GNN) | graph neural network on the money network | RelGNN: ROC-AUC 0.985 / PR-AUC 0.860 | same CV protocol | tested: no gain (GNN alone PR-AUC 0.708; blend 0.737 vs trees 0.741) |
 | 1 | Scores + reasons | out-of-fold score and top-3 reasons for every account | n/a (feeds all modules) | out-of-fold only, no in-sample scores | **done** |
 | 2 | Dashboard / officer workspace | alert queue, investigation, threshold, fairness | status quo: alert lists with no reasons | precision in the top-k alerts; reasons on 100% of alerts | **done** (v1) |
 | 3 | Money Trail graph | hop-by-hop flow of funds from a flagged account | status quo: manual statement tracing | share of known-mule links found within 2 hops | planned |
