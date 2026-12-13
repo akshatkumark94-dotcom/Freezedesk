@@ -224,8 +224,18 @@ def main():
     unl = np.setdiff1d(np.arange(len(aid)), node)
     unl_score = np.zeros(len(unl))
     rows = []
-    skf = StratifiedKFold(a.folds, shuffle=True, random_state=SEED)
-    for f, (tr, te) in enumerate(skf.split(df, df["is_mule"])):
+    splits = list(StratifiedKFold(a.folds, shuffle=True, random_state=SEED).split(df, df["is_mule"]))
+    if a.trees_tag:   # reuse the tree run's own folds, so the blend compares like with like
+        tf = pd.read_parquet(a.processed / f"oof_predictions_{a.trees_tag}.parquet", columns=["account_id", "fold"])
+        fmap = df["account_id"].map(tf.set_index("account_id")["fold"])
+        if fmap.notna().all():
+            fv = fmap.to_numpy().astype(int)
+            splits = [(np.where(fv != k)[0], np.where(fv == k)[0]) for k in sorted(set(fv))]
+            print(f"  using the {len(splits)} folds of tree run '{a.trees_tag}'", flush=True)
+        else:
+            print(f"  WARNING: {fmap.isna().sum():,} accounts missing from tree run '{a.trees_tag}'; using fresh folds")
+    a.folds = len(splits)
+    for f, (tr, te) in enumerate(splits):
         ps = []
         for s in range(a.seeds):
             p, val_ap, eps = fit_fold(X, (A2C, C2A), node[tr], y[tr], a, SEED + 100 * f + s)
