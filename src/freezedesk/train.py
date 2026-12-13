@@ -140,11 +140,16 @@ def ensemble(probs: dict, members=None) -> np.ndarray:
     return np.mean([probs[n] for n in (members or USE)], axis=0)
 
 
+SELECT = False                      # --select: let validation data drop models (off: it proved noisy)
+
+
 def choose_members(y_val, pv: dict):
     """Pick the combination of models with the best PR-AUC on VALIDATION data (never test data),
     so a model that does not help cannot drag the ensemble down."""
     from itertools import combinations
     names = [n for n in USE if n in pv]
+    if not SELECT:
+        return names
     best, best_s = names, average_precision_score(y_val, ensemble(pv, names))
     margin = 0.005          # keep every model unless dropping some clearly helps (validation sets are noisy)
     for k in range(1, len(names)):
@@ -347,8 +352,11 @@ def main():
     ap.add_argument("--models", default=",".join(MODELS), help="models in the ensemble")
     ap.add_argument("--tune", type=int, default=0, help="Optuna trials per model (0 = use defaults)")
     ap.add_argument("--params", default="", help="JSON file with tuned parameters from an earlier run")
+    ap.add_argument("--select", action="store_true",
+                    help="let validation data drop models from the ensemble (default: average all)")
     a = ap.parse_args()
-    global USE, PARAMS
+    global USE, PARAMS, SELECT
+    SELECT = a.select
     USE = [m for m in a.models.split(",") if m]
     if "catboost" in USE and CatBoostClassifier is None:
         print("CatBoost is not installed (pip install catboost); continuing without it.")

@@ -106,7 +106,8 @@ python -m freezedesk.train data/raw --features data/processed/features_v2.parque
 
 The v5 options:
 - **Two-step network signals** (on by default): known mules that share a small counterparty with the account, an Adamic-Adar weighted mule count, and mule exposure one ring further out. All are computed out-of-fold, like the other association signals. A label-shuffle test drops the score to the base rate, so they do not leak labels.
-- **CatBoost** joins XGBoost and LightGBM. The ensemble keeps all three unless dropping one clearly helps on *validation* data.
+- **CatBoost** joins XGBoost and LightGBM, and the ensemble is the plain average of all three (`--select` lets validation data drop models; it proved noisy, so it is off by default).
+- **`python -m freezedesk.blend --tag v5`** recomputes cross-validation scores for every way of combining the models from the saved out-of-fold predictions, with no retraining.
 - **`--tune N`** runs Optuna (N trials per model) on the oldest 80% of accounts only, so the time-split test stays untouched. Parameters are saved to `reports/params_<tag>.json`, and `--params` reuses them.
 
 Outputs go to `reports/` (metrics, SHAP importance), `models/`, and `data/processed/`
