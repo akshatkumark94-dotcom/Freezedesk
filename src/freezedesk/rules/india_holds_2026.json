@@ -1,0 +1,70 @@
+{
+  "name": "India: cyber-fraud holds (lien and freeze), rules as of December 2026",
+  "warning": "Check every rule against the primary documents and your bank's legal team before use. Rules marked 'bank_policy' are FreezeDesk defaults, not law, and can be changed here.",
+  "due_soon_days": 3,
+  "rules": [
+    {
+      "id": "lien_within_disputed",
+      "kind": "check",
+      "title": "Lien limited to the disputed amount",
+      "applies": "always",
+      "source_type": "MHA SOP",
+      "source": "MHA Standard Operating Procedure on cyber financial fraud, January 2026: a lien is placed on the disputed sum; freezing the whole account is the exception."
+    },
+    {
+      "id": "auto_release_90",
+      "kind": "deadline",
+      "title": "Release the hold (disputed amount below Rs 50,000, no court order)",
+      "start": "placed_at",
+      "days": 90,
+      "applies": "disputed_amount < 50000 and not court_order",
+      "done_when": "released_at",
+      "source_type": "MHA SOP",
+      "source": "MHA SOP, January 2026: for frauds below Rs 50,000, banks lift the hold within 90 days if no judicial order is in place."
+    },
+    {
+      "id": "grievance_escalation",
+      "kind": "deadline",
+      "title": "Answer the customer's grievance (else it escalates)",
+      "start": "grievance_at",
+      "days": 15,
+      "applies": "grievance_at",
+      "done_when": "grievance_answered_at",
+      "source_type": "MHA SOP",
+      "source": "MHA SOP, January 2026: a grievance not answered within 15 days escalates automatically to the District Grievance Redressal Officer."
+    },
+    {
+      "id": "court_order_check",
+      "kind": "deadline",
+      "title": "Get a magistrate's order on file for a police-requested hold",
+      "start": "placed_at",
+      "days": 30,
+      "applies": "basis == 'Police notice' and not court_order",
+      "done_when": "court_order_at",
+      "source_type": "bank_policy",
+      "source": "FreezeDesk default. High Courts have held that police cannot debit-freeze an account under BNSS section 106 without the magistrate (e.g. Bombay HC, Nagpur Bench, 2025; Karnataka HC, 2026). Change the number of days to your bank's policy."
+    },
+    {
+      "id": "customer_notice",
+      "kind": "deadline",
+      "title": "Tell the customer about the hold and how to raise a grievance",
+      "start": "placed_at",
+      "days": 2,
+      "applies": "always",
+      "done_when": "customer_notified_at",
+      "source_type": "bank_policy",
+      "source": "FreezeDesk default (the SOP sets no notice period). Change to your bank's policy."
+    },
+    {
+      "id": "periodic_review",
+      "kind": "recurring",
+      "title": "Officer review of an open hold",
+      "start": "placed_at",
+      "days": 30,
+      "applies": "not released_at",
+      "done_when": "last_review_at",
+      "source_type": "bank_policy",
+      "source": "FreezeDesk default: review every open hold every 30 days."
+    }
+  ]
+}

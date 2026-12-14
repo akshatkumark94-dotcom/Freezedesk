@@ -94,6 +94,8 @@ class Store:
         self._by_aid = self.dash / "pairs_by_aid.parquet"
         self._by_cp = self.dash / "pairs_by_cp.parquet"
         self._cp_stats = self.dash / "cp_stats.parquet"
+        self._ledger = self.dash / "ledger.parquet"
+        self.has_ledger = self._ledger.exists()
         self.has_activity = self._weekly.exists()
         self.has_network = self._by_aid.exists() and self._cp_stats.exists()
 
@@ -165,6 +167,17 @@ class Store:
             SELECT cp, aid, is_mule FROM read_parquet(?) WHERE cp IN ({ids}) AND aid <> ?
             QUALIFY ROW_NUMBER() OVER (PARTITION BY cp ORDER BY is_mule DESC NULLS LAST, aid) <= {per_cp}""",
                        [self._by_cp.as_posix(), a])
+
+    def ledger(self, account_id: str) -> pd.DataFrame:
+        """Full ledger of one top-scored account, with known-mule counts of each counterparty."""
+        if not self.has_ledger:
+            return pd.DataFrame()
+        sql = "SELECT l.*, COALESCE(c.mules, 0) AS cp_mules, COALESCE(c.deg, 1) AS cp_accounts " \
+              "FROM read_parquet(?) l LEFT JOIN read_parquet(?) c USING (cp) WHERE l.aid = ? ORDER BY l.ts"
+        if not self._cp_stats.exists():
+            sql = "SELECT *, 0 AS cp_mules, 1 AS cp_accounts FROM read_parquet(?) WHERE aid = ? ORDER BY ts"
+            return self._q(sql, [self._ledger.as_posix(), self.aid(account_id)])
+        return self._q(sql, [self._ledger.as_posix(), self._cp_stats.as_posix(), self.aid(account_id)])
 
     def decisions_path(self) -> Path:
         return self.processed / "decisions.csv"

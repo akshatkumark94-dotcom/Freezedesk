@@ -9,7 +9,7 @@ import json
 import math
 import sys
 import zipfile
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import numpy as np
@@ -19,6 +19,7 @@ import plotly.io as pio
 import streamlit as st
 from sklearn.metrics import precision_recall_curve
 
+from freezedesk import audit, clock, holds
 from freezedesk.dashboard.data import Store, case_status, friendly, tags
 from freezedesk.dashboard.report import case_report
 
@@ -29,11 +30,15 @@ ap.add_argument("--processed", default="data/processed")
 ap.add_argument("--org", default="", help="Organisation name shown in the top bar")
 args, _ = ap.parse_known_args(sys.argv[1:])
 RAW, PROC = Path(args.raw), Path(args.processed)
+AUDIT, HOLDS = audit.log_path(PROC), clock.holds_path(PROC)
+
 
 # ---------------------------------------------------------------- look and feel (formal, banking)
 NAVY, NAVY_D, NAVY_L = "#1F3A5F", "#15294A", "#E8EEF5"
 INK, MUTED, LINE, SURFACE, BG = "#1B2430", "#5B6675", "#D9DEE5", "#FFFFFF", "#F4F6F9"
 BLUE, TEAL, AMBER, RED, GREEN, SLATE = NAVY, "#4A7FA7", "#B7791F", "#B42318", "#2F7D4F", "#98A2B3"
+HOLD_STATUS = {"Overdue": RED, "Breach": RED, "Due soon": AMBER, "Upcoming": NAVY, "Done": GREEN, "OK": GREEN,
+               "Not applicable": SLATE}
 BAND = {"High": (RED, "#FDECEA"), "Medium": (AMBER, "#FBF3E4"), "Low": (GREEN, "#EAF4EE")}
 STATUS_COL = {"Open": (NAVY, NAVY_L), "In review": (AMBER, "#FBF3E4"), "Escalated": (RED, "#FDECEA"),
               "Cleared": (GREEN, "#EAF4EE")}
@@ -484,6 +489,14 @@ def record(accounts, decision, note):
     rec = pd.DataFrame([{"time": now, "account_id": a, "score": round(float(sc.get(a, np.nan)), 4),
                          "officer": OFFICER, "decision": decision, "note": note, "model_run": tag} for a in accounts])
     rec.to_csv(path, mode="a", header=not path.exists(), index=False)
+    for a in accounts:
+        audit.append(AUDIT, OFFICER, "decision", a, {"decision": decision, "note": note, "model_run": tag,
+                                                     "score": round(float(sc.get(a, np.nan)), 4)})
+
+
+def hold_event(h, action, details=None):
+    clock.save_hold(HOLDS, h)
+    audit.append(AUDIT, OFFICER, action, h["account_id"], {"hold_id": h["hold_id"], **(details or {})})
 
 
 def build_pdf(acc):
@@ -997,6 +1010,8 @@ def render_case(acc):
                 "cp": "Counterparty", "other_accounts": st.column_config.NumberColumn("Other accounts using it"),
                 "known_mules": st.column_config.NumberColumn("Known mules among them")})
 
+    hold_section(acc, r)
+
     with st.container(border=True):
         st.markdown("##### Officer decision")
         st.caption("The model only recommends. Every decision is stored with the officer's name and note.")
@@ -1093,6 +1108,197 @@ def page_compare():
     st.caption("Higher PR-AUC is the main goal: it measures how well rare mules are found without flagging innocents.")
 
 
+# ---------------------------------------------------------------- hold calculator, clock engine, audit log
+def hold_section(acc, r):
+    with st.container(border=True):
+        st.markdown("##### Hold calculator: hold only the traced money")
+        led = S.ledger(acc)
+        if led.empty:
+            st.caption("The full ledger is kept only for the top-scored accounts. To include more, run "
+                       "`python -m freezedesk.dashboard.prepare --tag " + tag + " --ledger-top 10000`.")
+            return
+        own = 1 if r.is_mule == 1 else 0
+        led = led.reset_index(drop=True)
+        suggest = led.credit & ((led.cp_mules - own) >= 1)
+        st.caption("Tick the disputed credits (from the victim's complaint). Ticked by default: money in from "
+                   "counterparties that also deal with other known mules. The calculator then works out how much "
+                   "of that money is still in the account, under four standard tracing rules.")
+        cr = led[led.credit].assign(Disputed=suggest[led.credit])
+        view = pd.DataFrame({"Disputed": cr.Disputed, "Date": pd.to_datetime(cr.ts), "Amount (Rs)": cr.amount,
+                             "Counterparty": cr.cp.astype(str), "Channel": cr.channel,
+                             "Known mules on counterparty": (cr.cp_mules - own).clip(lower=0).astype(int)},
+                            index=cr.index)
+        ed = st.data_editor(view, key=f"tx_{acc}", height=240, width="stretch", hide_index=True,
+                            disabled=[c for c in view.columns if c != "Disputed"],
+                            column_config={"Amount (Rs)": st.column_config.NumberColumn(format="%.2f"),
+                                           "Date": st.column_config.DatetimeColumn(format="DD MMM YYYY HH:mm")})
+        mask = np.zeros(len(led), dtype=bool)
+        mask[ed.index[ed.Disputed.to_numpy(dtype=bool)]] = True
+        res = holds.calculate(led, mask)
+        bal = res["balance"]
+        cards([("Balance now", rupees(bal), "locked by a whole-account freeze", RED),
+               ("Disputed credits", rupees(res["tainted_credits"]), f"{res['n_tainted_credits']} credits", AMBER)] +
+              [(holds.METHOD_LABEL[m].split(" (")[0], rupees(res[m]),
+                f"frees {rupees(max(bal - res[m], 0))} ({max(bal - res[m], 0) / bal:.0%})" if bal > 0 else "-", NAVY)
+               for m in holds.METHODS])
+        m_lbl = st.segmented_control("Tracing rule", [holds.METHOD_LABEL[m] for m in holds.METHODS],
+                                     default=holds.METHOD_LABEL["victim_first"], key=f"meth_{acc}")
+        method = {v: k for k, v in holds.METHOD_LABEL.items()}.get(m_lbl, "victim_first")
+        pf = holds.path_frame(led, mask, method)
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=pf.ts, y=pf.balance, name="Balance", line=dict(color=SLATE, width=2, shape="hv"),
+                                 hovertemplate="%{x|%d %b %Y %H:%M}<br>balance Rs %{y:,.0f}<extra></extra>"))
+        fig.add_trace(go.Scatter(x=pf.ts, y=pf.tainted, name="Traced disputed money", fill="tozeroy",
+                                 line=dict(color=RED, width=2, shape="hv"), fillcolor="rgba(180,35,24,0.12)",
+                                 hovertemplate="%{x|%d %b %Y %H:%M}<br>traced Rs %{y:,.0f}<extra></extra>"))
+        fig.update_layout(yaxis_title="Rs")
+        chart(fig, 260)
+
+        st.markdown("**Place a lien**")
+        if not OFFICER:
+            st.info("Enter your officer name in the sidebar to place a hold.", icon=":material/badge:")
+        with st.form(f"hold_{acc}", border=False):
+            c = st.columns([1.2, 1.2, 1, 1, 1])
+            basis = c[0].selectbox("Basis", clock.BASES)
+            ref = c[1].text_input("Reference (complaint / notice no.)")
+            disputed = c[2].number_input("Disputed amount (Rs)", min_value=0.0,
+                                         value=float(round(res["tainted_credits"], 2)), step=100.0)
+            amount = c[3].number_input("Lien amount (Rs)", min_value=0.0, value=float(round(res[method], 2)),
+                                       step=100.0, help="Defaults to the traced amount under the chosen rule")
+            placed = c[4].date_input("Placed on", value=date.today())
+            court = st.checkbox("Court (magistrate) order on file")
+            if st.form_submit_button("Place lien", type="primary", icon=":material/lock:", disabled=not OFFICER):
+                h = clock.new_hold(account_id=acc, basis=basis, reference=ref, method=method, amount=amount,
+                                   disputed_amount=disputed, placed_at=placed.isoformat(), officer=OFFICER,
+                                   court_order=court, court_order_at=placed.isoformat() if court else None)
+                hold_event(h, "hold_placed", {"amount": amount, "disputed_amount": disputed, "basis": basis,
+                                              "reference": ref, "method": method, "balance": bal})
+                st.session_state.flash = f"Lien of {rupees(amount)} placed on {acc}"
+                st.rerun()
+        hs = clock.load_holds(HOLDS)
+        hs = hs[hs.account_id == acc]
+        if len(hs):
+            sm = clock.summary(hs).merge(hs[["hold_id", "amount", "basis", "placed_at", "released_at"]], on="hold_id")
+            st.dataframe(sm[["hold_id", "basis", "amount", "placed_at", "next_action", "status", "due", "released_at"]],
+                         hide_index=True, width="stretch")
+            st.page_link(PAGES["holds"], label="Manage holds and deadlines", icon=":material/schedule:")
+
+
+def status_html(s):
+    c = HOLD_STATUS.get(s, SLATE)
+    return f'<span class="fd-chip" style="color:{c}">{s}</span>'
+
+
+def deadline_html(d):
+    when = f"Due {d['due']:%d %b %Y} ({d['days_left']} days) · " if d["due"] else ""
+    kind = "Bank policy (editable)" if d["source_type"] == "bank_policy" else "Law / SOP"
+    return (f'<div class="fd-reason"><b>{d["title"]}</b> {status_html(d["status"])}<br>'
+            f'<span>{when}{kind}: {d["source"]}</span></div>')
+
+
+def page_holds():
+    st.markdown('<div class="fd-hero"><div><div class="crumb">Operations</div><h1>Holds and deadlines</h1>'
+                '<p>Every lien with its legal and policy clocks, computed from the rules file.</p></div></div>',
+                unsafe_allow_html=True)
+    rules = clock.load_rules()
+    c0, c1 = st.columns([1, 3])
+    today = c0.date_input("As of", value=date.today(), help="Look ahead (or back) to see which deadlines fall due")
+    c1.caption(rules["warning"])
+    h = clock.load_holds(HOLDS)
+    if h.empty:
+        st.info("No holds yet. Open an account in Account investigation and use the Hold calculator to place a lien.",
+                icon=":material/lock_open:")
+        return
+    sm = clock.summary(h, rules, today).merge(h, on="hold_id")
+    open_ = sm[sm.released_at.isna()]
+    cards([("Open holds", f"{len(open_):,}", f"{len(sm) - len(open_):,} released", NAVY),
+           ("Money on hold", rupees(open_.amount.astype(float).sum()), "liens currently in force", NAVY),
+           ("Overdue", f"{int((sm.status.isin(['Overdue', 'Breach'])).sum()):,}", "need action now", RED),
+           ("Due soon", f"{int((sm.status == 'Due soon').sum()):,}",
+            f"within {rules.get('due_soon_days', 3)} days", AMBER)])
+    sm = sm.sort_values(["n_overdue", "days_left"], ascending=[False, True], na_position="last")
+    ev = st.dataframe(sm[["hold_id", "account_id", "basis", "amount", "placed_at", "next_action", "status", "due",
+                          "days_left", "released_at"]], hide_index=True, width="stretch", on_select="rerun",
+                      selection_mode="single-row", key="holds_tbl",
+                      column_config={"hold_id": "Hold", "account_id": "Account", "basis": "Basis",
+                                     "placed_at": "Placed", "status": "Status", "due": "Due",
+                                     "released_at": "Released",
+                                     "amount": st.column_config.NumberColumn("Lien (Rs)", format="%.0f"),
+                                     "days_left": st.column_config.NumberColumn("Days left"),
+                                     "next_action": st.column_config.TextColumn("Next action", width="large")})
+    rows = ev.selection.rows if ev and ev.selection else []
+    if not rows:
+        st.caption("Select a hold to see all its deadlines and record actions.")
+        return
+    hold = h[h.hold_id == sm.iloc[rows[0]].hold_id].iloc[0].to_dict()
+    with st.container(border=True):
+        st.markdown(f"##### Hold {hold['hold_id']} on {hold['account_id']}")
+        ds = clock.deadlines(hold, rules, today)
+        st.markdown("".join(deadline_html(d) for d in ds), unsafe_allow_html=True)
+        if not OFFICER:
+            st.info("Enter your officer name in the sidebar to record actions.", icon=":material/badge:")
+            return
+        if pd.notna(hold.get("released_at")):
+            st.caption(f"Released on {hold['released_at']}: {hold.get('release_reason') or ''}")
+            return
+        c = st.columns([1, 2, 1])
+        when = c[0].date_input("Date of action", value=today, key="act_date")
+        note = c[1].text_input("Note", key="act_note")
+        acts = {"Customer notified": ("customer_notified_at", "customer_notified"),
+                "Grievance received": ("grievance_at", "grievance_received"),
+                "Grievance answered": ("grievance_answered_at", "grievance_answered"),
+                "Court order on file": ("court_order_at", "court_order_recorded"),
+                "Review done": ("last_review_at", "hold_reviewed")}
+        b = st.columns(len(acts) + 1)
+        for col, (lbl, (field, action)) in zip(b, acts.items()):
+            if col.button(lbl, width="stretch", key=f"act_{field}"):
+                hold[field] = when.isoformat()
+                if field == "court_order_at":
+                    hold["court_order"] = True
+                hold_event(hold, action, {"date": when.isoformat(), "note": note})
+                st.session_state.flash = f"{lbl}: recorded for {hold['hold_id']}"
+                st.rerun()
+        if b[-1].button("Release hold", type="primary", width="stretch", key="act_release"):
+            hold["released_at"], hold["release_reason"] = when.isoformat(), note or "Released by officer"
+            hold_event(hold, "hold_released", {"date": when.isoformat(), "note": note, "amount": hold["amount"]})
+            st.session_state.flash = f"Hold {hold['hold_id']} released"
+            st.rerun()
+
+
+def page_audit():
+    st.markdown('<div class="fd-hero"><div><div class="crumb">Operations</div><h1>Audit log</h1>'
+                '<p>Every officer action, in order. Each entry is chained to the one before it by a SHA-256 hash, '
+                'so any later edit or deletion is detected.</p></div></div>', unsafe_allow_html=True)
+    v = audit.verify(AUDIT)
+    if v["ok"]:
+        st.success(f"Chain intact: {v['entries']:,} entries verified." +
+                   (f" Latest hash `{v['head'][:16]}…`" if v.get("head") else ""), icon=":material/verified:")
+    else:
+        st.error(f"Tampering detected at entry {v['broken_at']}: {v['reason']}", icon=":material/gpp_bad:")
+    t = audit.read(AUDIT)
+    if t.empty:
+        st.info("No actions recorded yet.")
+        return
+    c = st.columns(3)
+    acc = c[0].text_input("Account", placeholder="e.g. ACCT_000123")
+    off = c[1].multiselect("Officer", sorted(t.officer.dropna().unique()))
+    act = c[2].multiselect("Action", sorted(t.action.unique()))
+    if acc:
+        t = t[t.account_id.fillna("").str.contains(acc.strip(), case=False)]
+    if off:
+        t = t[t.officer.isin(off)]
+    if act:
+        t = t[t.action.isin(act)]
+    show = t.assign(details=t.details.map(lambda d: json.dumps(d, ensure_ascii=False)), hash=t.hash.str[:12])
+    st.dataframe(show[["seq", "time", "officer", "action", "account_id", "details", "hash"]].iloc[::-1],
+                 hide_index=True, width="stretch", height=min(560, 40 + 35 * len(show)),
+                 column_config={"details": st.column_config.TextColumn("Details", width="large")})
+    st.download_button("Export (.csv)", show.to_csv(index=False).encode(), "audit_log.csv", "text/csv",
+                       icon=":material/download:")
+    st.caption("To make tampering by someone with file access visible too, send the latest hash "
+               "(`python -m freezedesk.audit head`) to a place officers cannot write, e.g. a daily email to compliance.")
+
+
 PAGES = {
     "overview": st.Page(page_overview, title="Overview", icon=":material/dashboard:", default=True),
     "compare": st.Page(page_compare, title="Compare runs", icon=":material/compare_arrows:", url_path="compare"),
@@ -1103,9 +1309,11 @@ PAGES = {
     "investigate": st.Page(page_investigate, title="Account investigation", icon=":material/person_search:",
                            url_path="account"),
     "ring": st.Page(page_ring, title="Ring investigation", icon=":material/group_work:", url_path="ring"),
+    "holds": st.Page(page_holds, title="Holds and deadlines", icon=":material/schedule:", url_path="holds"),
+    "audit": st.Page(page_audit, title="Audit log", icon=":material/history_edu:", url_path="audit"),
 }
 nav = st.navigation({"Model": [PAGES[k] for k in ("overview", "compare", "threshold", "signals", "fairness")],
-                     "Operations": [PAGES[k] for k in ("queue", "investigate", "ring")]})
+                     "Operations": [PAGES[k] for k in ("queue", "investigate", "ring", "holds", "audit")]})
 with st.sidebar:
     st.divider()
     st.caption("All data stays on this computer. The model only recommends: every hold or freeze is decided "

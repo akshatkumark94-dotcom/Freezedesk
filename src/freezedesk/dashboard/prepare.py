@@ -9,6 +9,7 @@ Writes data/processed/dash_<tag>/ :
   cp_stats.parquet      per counterparty: number of accounts, number of known mules
   queue.parquet         scores + reasons + a few profile columns, ranked
   groups.parquet        out-of-fold predictions + fairness groups
+  ledger.parquet        full transaction ledger of the top-scored accounts (Hold Calculator)
 """
 import argparse
 import json
@@ -32,6 +33,8 @@ def main():
     ap.add_argument("--raw", default="data/raw")
     ap.add_argument("--processed", default="data/processed")
     ap.add_argument("--memory", default="3GB")
+    ap.add_argument("--ledger-top", type=int, default=3000,
+                    help="keep the full ledger of this many top-scored accounts (for the Hold Calculator)")
     a = ap.parse_args()
     raw, proc = Path(a.raw), Path(a.processed)
     sfx = f"_{a.tag}" if a.tag else ""
@@ -104,6 +107,22 @@ def main():
         o = pd.read_parquet(proc / f"oof_predictions{sfx}.parquet")
         o.merge(f, on="account_id", how="left").to_parquet(out / "groups.parquet", index=False)
     step("alert queue and fairness tables", tables)
+
+    if parts is not None and a.ledger_top > 0:
+        def ledger():
+            q = pd.read_parquet(out / "queue.parquet", columns=["account_id", "score"]).nlargest(a.ledger_top, "score")
+            top = pd.DataFrame({"aid": q["account_id"].str.extract(r"(\d+)$")[0].astype("int64")})
+            con.register("top_df", top)
+            cols = con.execute(f"DESCRIBE SELECT * FROM read_parquet('{buckets[0].as_posix()}/*.parquet')").df()["column_name"]
+            bal = ", bal" if "bal" in set(cols) else ", NULL::DOUBLE AS bal"
+            for i, b in enumerate(buckets):
+                verb = "CREATE TABLE ledger AS" if i == 0 else "INSERT INTO ledger"
+                con.execute(f"""{verb}
+                    SELECT aid, ts, amount, credit, cp, channel{bal}
+                    FROM read_parquet('{b.as_posix()}/*.parquet') WHERE aid IN (SELECT aid FROM top_df)""")
+            con.execute(f"COPY (SELECT * FROM ledger ORDER BY aid, ts) TO '{(out / 'ledger.parquet').as_posix()}' "
+                        "(FORMAT parquet, ROW_GROUP_SIZE 50000)")
+        step(f"ledgers of the top {a.ledger_top:,} accounts", ledger)
 
     con.close()
     db.unlink(missing_ok=True)

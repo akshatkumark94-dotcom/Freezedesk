@@ -12,9 +12,9 @@ Every claim in the README links to a run output in `docs/results/`.
 | 1 | Scores + reasons | out-of-fold score and top-3 reasons for every account | n/a (feeds all modules) | out-of-fold only, no in-sample scores | **done** |
 | 2 | Dashboard / officer workspace | alert queue, investigation, threshold, fairness | status quo: alert lists with no reasons | precision in the top-k alerts; reasons on 100% of alerts | **done** (v1) |
 | 3 | Money Trail graph | hop-by-hop flow of funds from a flagged account | status quo: manual statement tracing | share of known-mule links found within 2 hops | planned |
-| 4 | Hold Calculator | holds only the tainted amount (FIFO / LIFO / pro-rata) | status quo: whole-account freeze | innocent money held (Rs) vs whole-account freeze on the same cases | planned |
-| 5 | Clock Engine | RBI / MHA deadlines per hold (notice, 20-day reply, 30-day police order, 60-day cap) | status quo: deadlines tracked by hand | 100% of deadlines computed and flagged; simulated missed-deadline rate | planned |
-| 6 | Audit log | who did what, when, why | regulator expectation: full traceability | every action logged, tamper-evident (hash chain) | planned |
+| 4 | Hold Calculator | holds only the tainted amount (FIFO / LIFO / pro-rata) | status quo: whole-account freeze | innocent money held (Rs) vs whole-account freeze on the same cases | **built**, waiting for real-data benchmark |
+| 5 | Clock Engine | deadlines per hold from a sourced rules file (MHA SOP Jan 2026: 90-day release under Rs 50,000, 15-day grievance, lien within disputed amount; plus editable bank policies) | status quo: deadlines tracked by hand | 100% of deadlines computed and flagged | **built** |
+| 6 | Audit log | who did what, when, why | regulator expectation: full traceability | every action logged, tamper-evident (hash chain) | **built** |
 | 7 | Scoring API | real-time score + reasons over HTTP | target: p99 latency < 50 ms per account | load test | planned |
 | 8 | CashOut Guard | predicts fast cash-out, suggests a short pause for officer approval | status quo: freeze after money is gone | share of mule cash-outs flagged before they happen | planned |
 | 9 | Demo mode + video | runs on small synthetic data | n/a | one command to try it | planned |

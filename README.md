@@ -138,7 +138,7 @@ The prepare step precomputes weekly activity, the money-network lookups and the 
 ![Account investigation page](docs/img/dashboard_account.png)
 <sub>Screenshot on synthetic test data.</sub>
 
-The dashboard is a formal officer console (navy top bar with the model run, threshold and signed-in officer; add `--org "Bank name"` to show an organisation). It has eight pages, in two sections (Model and Operations):
+The dashboard is a formal officer console (navy top bar with the model run, threshold and signed-in officer; add `--org "Bank name"` to show an organisation). It has ten pages, in two sections (Model and Operations):
 - **Overview**: headline numbers, the benchmark comparison, score separation and accounts by risk band.
 - **Compare runs**: every trained run side by side (ROC-AUC, PR-AUC with fold spread, F1, time split), PR curves overlaid, against the paper's numbers.
 - **Threshold explorer**: a live trade-off between mules caught and innocent accounts flagged.
@@ -146,7 +146,18 @@ The dashboard is a formal officer console (navy top bar with the model run, thre
 - **Fairness**: false alarms by gender, branch type, scheme and product.
 - **Alert queue**: ranked accounts with reasons and case status (Open, Escalated, Cleared). Tick several rows to escalate, clear, open them as cases, or download their PDF case reports as one .zip.
 - **Account investigation**: up to six accounts open at once as case tabs. Each has a score gauge, the top reasons in plain English, weekly money in and out, a drawing of the money network (shared counterparties and known mules), a money trail that follows shared counterparties two steps out to known mules (hover any node for an account card, click it to open that account as a new case), the officer's decision (which updates the case status), and a one-page PDF case report.
+- **Holds and deadlines**: every lien with its deadlines (overdue, due soon, done) and buttons to record each step.
+- **Audit log**: every officer action, with a live check that the hash chain is intact.
 - **Ring investigation**: starting from one account, gathers every account tied to it through several small shared counterparties, draws the ring, and lets the officer decide on the whole group at once.
+
+### Holds: Hold Calculator, Clock Engine, Audit log
+
+- **Hold Calculator** (`holds.py`, and the "Hold calculator" box in each case): the officer ticks the disputed credits from the victim's complaint (FreezeDesk pre-ticks credits from counterparties that also deal with other known mules). It then traces how much of that money is still in the account under four standard rules: victim first (lowest intermediate balance), first in first out, last in first out and pro-rata. The officer places a lien for that amount instead of freezing the whole account, as the MHA SOP (January 2026) asks.
+  `python -m freezedesk.holds --tag v4` measures it on every flagged account: money locked by a whole-account freeze vs a lien under each rule.
+- **Clock Engine** (`clock.py`, page "Holds and deadlines"): every hold gets its clocks from `rules/india_holds_2026.json`: release small holds (under Rs 50,000, no court order) within 90 days, answer grievances within 15 days, lien no larger than the disputed amount, plus bank-policy defaults (notify the customer, get a magistrate order for police requests, review open holds). Each rule cites its source and says whether it is law / SOP or an editable bank policy. `python -m freezedesk.clock --date 2027-01-31` shows what will be overdue on any date.
+- **Audit log** (`audit.py`, page "Audit log"): every decision and hold action is appended to `data/processed/audit_log.jsonl`, each entry chained to the one before by a SHA-256 hash. `python -m freezedesk.audit verify` detects any edit, deletion or reordering and names the first broken entry.
+
+Re-run `python -m freezedesk.dashboard.prepare --tag v4` once to build the ledgers the Hold Calculator reads (`--ledger-top N` keeps the top N accounts, default 3,000).
 
 | Command | Purpose |
 |---|---|
@@ -170,6 +181,10 @@ Freezedesk/
 │   ├── train.py            # models, CV, SHAP, fairness, per-account scores
 │   ├── blend.py            # rescore saved out-of-fold predictions
 │   ├── gnn.py              # graph neural network on the money network
+│   ├── holds.py            # Hold Calculator: lien only the traced money
+│   ├── clock.py            # Clock Engine: deadlines per hold
+│   ├── audit.py            # hash-chained audit log
+│   ├── rules/              # hold rules with sources (india_holds_2026.json)
 │   └── dashboard/          # Streamlit officer workspace
 ├── docs/
 │   ├── FreezeDesk_Technical_Guide.pdf
