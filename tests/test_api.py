@@ -75,3 +75,18 @@ def test_hold_and_auth(bundle, monkeypatch):
     assert c.get("/v1/model").status_code == 401
     assert c.get("/v1/model", headers={"X-API-Key": "s3cret"}).status_code == 200
     assert c.get("/health").status_code == 200
+
+
+def test_cache_matches_live(bundle, tmp_path):
+    import shutil
+    from freezedesk.api.scorer import Scorer
+    d, store, _ = bundle
+    c = tmp_path / "b"
+    shutil.copytree(d, c)
+    live = TestClient(create_app(c)).post("/v1/score/batch", json={"account_ids": list(store.account_id)}).json()
+    Scorer(c).build_cache(c)
+    cached = TestClient(create_app(c))
+    assert cached.get("/v1/model").json()["cached"]
+    got = cached.post("/v1/score/batch", json={"account_ids": list(store.account_id)}).json()
+    for a, b in zip(live["results"], got["results"]):
+        assert a["score"] == b["score"] and a["flagged"] == b["flagged"] and a["reasons"] == b["reasons"]

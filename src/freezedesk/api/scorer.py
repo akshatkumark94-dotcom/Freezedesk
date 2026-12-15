@@ -33,6 +33,11 @@ class Scorer:
         self.Xn = self._numeric(self._typed(store[self.cols]))
         del store
         self.ftypes = ["c" if c in self.cats else "q" for c in self.cols]
+        self.cache = None
+        cache = bundle / "cache.parquet"
+        if cache.exists():
+            c = pd.read_parquet(cache)
+            self.cache = dict(zip(c["account_id"], zip(c["score"], c["reasons"])))
         self._idx = {c: j for j, c in enumerate(self.cols)}
         self._codes = {c: {**{v: i for i, v in enumerate(cs)}, **{str(v): i for i, v in enumerate(cs)}}
                        for c, cs in self.cats.items()}
@@ -46,10 +51,10 @@ class Scorer:
                                 X[c].to_numpy("float64", na_value=np.nan) for c in self.cols]) \
             .astype("float64") if len(X) else np.empty((0, len(self.cols)))
 
-    def _dmatrix(self, Xn):
+    def _dmatrix(self, Xn, nthread=1):
         Xn = np.where(np.isin(np.arange(Xn.shape[1]), [i for i, t in enumerate(self.ftypes) if t == "c"]) & (Xn < 0),
                       np.nan, Xn)
-        return xgb.DMatrix(Xn, feature_names=self.cols, feature_types=self.ftypes, enable_categorical=True, nthread=1)
+        return xgb.DMatrix(Xn, feature_names=self.cols, feature_types=self.ftypes, enable_categorical=True, nthread=nthread)
 
     def _predictor(self, m):
         """Fast single-row prediction straight from the boosters (skips per-call pandas checks)."""
@@ -124,10 +129,17 @@ class Scorer:
             return v
         return float(v)
 
-    def score_rows(self, Xn: np.ndarray, k: int = 3) -> list[dict]:
+    def score_rows(self, Xn: np.ndarray, k: int = 3, reasons: bool = True, nthread: int = 1) -> list[dict]:
         X = self._frame(Xn) if self._needs_frame else None
         p = np.mean([f(Xn, X) for f in self._predictors], axis=0)
-        contrib = self.explainer.predict(self._dmatrix(Xn), pred_contribs=True)[:, :-1]
+        if not reasons:
+            return [{"score": round(float(s), 4), "band": self.band(s), "flagged": bool(s >= self.threshold)}
+                    for s in p]
+        # exact SHAP (TreeSHAP) is the costly part of a call; for stored accounts it is precomputed (cache)
+        self.explainer.set_param({"nthread": nthread})
+        contrib = self.explainer.predict(self._dmatrix(Xn, nthread), pred_contribs=True)[:, :-1]
+        if nthread != 1:
+            self.explainer.set_param({"nthread": 1})
         order = np.argsort(-contrib, axis=1)[:, :k]
         out = []
         for i in range(len(Xn)):
@@ -138,15 +150,42 @@ class Scorer:
                 reasons.append({"signal": col, "description": friendly(col), "value": v,
                                 "impact": round(float(contrib[i, j]), 4)})
             s = float(p[i])
-            out.append({"score": round(s, 4), "band": self.band(s), "flagged": s >= self.threshold,
+            out.append({"score": round(s, 4), "band": self.band(s), "flagged": bool(s >= self.threshold),
                         "reasons": reasons})
         return out
 
-    def by_ids(self, ids):
+    def by_ids(self, ids, reasons: bool = True):
         found = [a for a in ids if a in self.pos]
+        missing = [a for a in ids if a not in self.pos]
         if not found:
-            return [], [a for a in ids]
-        res = self.score_rows(self.Xn[[self.pos[a] for a in found]])
+            return [], missing
+        if self.cache is not None:
+            res = []
+            for a in found:
+                sc, rs = self.cache[a]
+                r = {"score": round(float(sc), 4), "band": self.band(sc), "flagged": bool(sc >= self.threshold)}
+                if reasons:
+                    r["reasons"] = json.loads(rs)
+                res.append(r)
+        else:
+            res = self.score_rows(self.Xn[[self.pos[a] for a in found]], reasons=reasons,
+                                  nthread=1 if len(found) < 50 else -1)
         for a, r in zip(found, res):
             r["account_id"] = a
-        return res, [a for a in ids if a not in self.pos]
+        return res, missing
+
+    def build_cache(self, bundle: Path, chunk: int = 2000):
+        """Score every stored account once (all CPU cores) so lookups skip the SHAP computation."""
+        import time
+        t0, rows = time.time(), []
+        n = len(self.ids)
+        for i in range(0, n, chunk):
+            Xc = self.Xn[i:i + chunk]
+            res = self.score_rows(Xc, nthread=-1)
+            exact = np.mean([f(Xc, self._frame(Xc) if self._needs_frame else None) for f in self._predictors], axis=0)
+            rows += [(a, float(e), json.dumps(r["reasons"])) for a, e, r in zip(self.ids[i:i + chunk], exact, res)]
+            done = min(i + chunk, n)
+            eta = (time.time() - t0) / done * (n - done)
+            print(f"  cached {done:,}/{n:,} accounts  (about {eta / 60:.0f} min left)", flush=True)
+        pd.DataFrame(rows, columns=["account_id", "score", "reasons"]).to_parquet(Path(bundle) / "cache.parquet",
+                                                                                 index=False)

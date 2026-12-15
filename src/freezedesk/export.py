@@ -12,6 +12,10 @@ tuned parameters, association signals), trains the final models on all labelled 
     features.parquet  feature row of every account, association signals included
                       (the "feature store" the API looks accounts up in)
     meta.json         columns, categories, threshold, run settings, training date
+    cache.parquet     score and top-3 SHAP reasons of every stored account, computed once,
+                      so the API answers lookups without recomputing SHAP
+
+    python -m freezedesk.export --tag v4 --cache-only    rebuilds only the cache of an existing bundle
 
 No labels are needed at serving time. Association signals for unlabelled accounts use
 all labels, exactly as the dashboard scores do; labelled accounts keep out-of-fold signals.
@@ -75,7 +79,16 @@ def build(raw: Path, tag: str, out: Path | None = None, processed=Path("data/pro
             "cv_pr_auc": m.get("cross_validation", {}).get("ensemble", {}).get("pr_auc", {}).get("mean")}
     (out / "meta.json").write_text(json.dumps(meta, indent=2))
     print(f"Saved bundle to {out}  ({len(store):,} accounts, {len(cols)} features, threshold {thr:.3f})")
+    cache(out)
     return out
+
+
+def cache(bundle: Path):
+    from .api.scorer import Scorer
+    print("Precomputing scores and reasons for every account (uses all CPU cores) ...", flush=True)
+    (bundle / "cache.parquet").unlink(missing_ok=True)
+    Scorer(bundle).build_cache(bundle)
+    print(f"Saved {bundle / 'cache.parquet'}")
 
 
 def main():
@@ -83,9 +96,13 @@ def main():
     ap.add_argument("raw", type=Path, nargs="?", default=Path("data/raw"))
     ap.add_argument("--tag", required=True)
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--cache-only", action="store_true", help="only rebuild cache.parquet of an existing bundle")
     a = ap.parse_args()
     np.random.seed(T.SEED)
-    build(a.raw, a.tag, a.out)
+    if a.cache_only:
+        cache(a.out or Path("models") / f"bundle_{a.tag}")
+    else:
+        build(a.raw, a.tag, a.out)
 
 
 if __name__ == "__main__":

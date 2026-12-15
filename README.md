@@ -179,7 +179,8 @@ python -m freezedesk.api.loadtest --tag v4         # latency report, in a second
 | `GET /v1/model`, `GET /health` | model run, threshold, training date |
 
 Set `FREEZEDESK_API_KEY` to require an `X-API-Key` header. Every call is logged to `data/processed/api_log.jsonl`.
-Latency on a 4-core machine: p99 5.7 ms for one client, 17 ms for 4 parallel clients (480 requests/s), see `docs/results/api_latency_synthetic.txt`.
+`export` also precomputes every stored account's score and SHAP reasons (`cache.parquet`), so lookups do not recompute SHAP; `python -m freezedesk.export --tag v4 --cache-only` rebuilds just the cache. Add `?reasons=false` to any score call when only the score is needed.
+Latency on test data: lookups p99 3 ms (1 client) and 8 ms (4 clients); real-time scoring of a new account p99 7 ms and 28 ms. See `docs/results/api_latency_synthetic.txt`.
 
 | Command | Purpose |
 |---|---|

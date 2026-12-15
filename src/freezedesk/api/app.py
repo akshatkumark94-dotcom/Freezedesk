@@ -68,27 +68,27 @@ def create_app(bundle: Path, log_path: Path | None = None) -> FastAPI:
     async def model():
         keys = ("tag", "trained_at", "models", "threshold", "association", "n_accounts", "n_labelled",
                 "base_rate", "cv_pr_auc")
-        return {**{k: S.meta.get(k) for k in keys}, "n_features": len(S.cols)}
+        return {**{k: S.meta.get(k) for k in keys}, "n_features": len(S.cols), "cached": S.cache is not None}
 
     @app.get("/v1/accounts/{account_id}/score", dependencies=[Depends(auth)])
-    async def score_account(account_id: str):
+    async def score_account(account_id: str, reasons: bool = True):
         t0 = time.perf_counter()
-        res, missing = S.by_ids([account_id])
+        res, missing = S.by_ids([account_id], reasons)
         if missing:
             raise HTTPException(404, f"unknown account {account_id}")
         return done(t0, {**res[0], "threshold": S.threshold}, "score")
 
     @app.post("/v1/score/batch", dependencies=[Depends(auth)])
-    async def score_batch(body: BatchIn):
+    def score_batch(body: BatchIn):
         t0 = time.perf_counter()
         res, missing = S.by_ids(body.account_ids)
         return done(t0, {"results": res, "not_found": missing, "n": len(res), "threshold": S.threshold}, "batch")
 
     @app.post("/v1/score", dependencies=[Depends(auth)])
-    async def score_features(body: FeaturesIn):
+    async def score_features(body: FeaturesIn, reasons: bool = True):
         t0 = time.perf_counter()
         Xn, unknown = S.row_from_features(body.features)
-        r = S.score_rows(Xn)[0]
+        r = S.score_rows(Xn, reasons=reasons)[0]
         given = sum(1 for c in S.cols if body.features.get(c) is not None)
         return done(t0, {"account_id": body.account_id, **r, "threshold": S.threshold,
                          "features_given": given, "features_expected": len(S.cols),
