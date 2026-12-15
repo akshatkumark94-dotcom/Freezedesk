@@ -159,6 +159,28 @@ The dashboard is a formal officer console (navy top bar with the model run, thre
 
 Re-run `python -m freezedesk.dashboard.prepare --tag v4` once to build the ledgers the Hold Calculator reads (`--ledger-top N` keeps the top N accounts, default 3,000).
 
+### Scoring API
+
+A bank's systems call FreezeDesk over HTTP and get back a score, the top 3 reasons and, for a ledger, the lien amount.
+
+```bash
+pip install -e ".[api]"
+python -m freezedesk.export data/raw --tag v4      # once: packages the run as models/bundle_v4/
+python -m freezedesk.api --tag v4                  # http://127.0.0.1:8000/docs (interactive docs)
+python -m freezedesk.api.loadtest --tag v4         # latency report, in a second window
+```
+
+| Endpoint | What it returns |
+|---|---|
+| `GET /v1/accounts/{id}/score` | score, band, flagged, top 3 reasons in plain English |
+| `POST /v1/score/batch` | the same for up to 1,000 accounts |
+| `POST /v1/score` | score for a new account from its raw features (missing ones are allowed) |
+| `POST /v1/hold` | lien amount under each tracing rule, from a ledger with disputed credits ticked |
+| `GET /v1/model`, `GET /health` | model run, threshold, training date |
+
+Set `FREEZEDESK_API_KEY` to require an `X-API-Key` header. Every call is logged to `data/processed/api_log.jsonl`.
+Latency on a 4-core machine: p99 5.7 ms for one client, 17 ms for 4 parallel clients (480 requests/s), see `docs/results/api_latency_synthetic.txt`.
+
 | Command | Purpose |
 |---|---|
 | `python -m freezedesk.inspect_data data/raw` | summarise every table: columns, sample rows and codes |
@@ -184,6 +206,8 @@ Freezedesk/
 │   ├── holds.py            # Hold Calculator: lien only the traced money
 │   ├── clock.py            # Clock Engine: deadlines per hold
 │   ├── audit.py            # hash-chained audit log
+│   ├── export.py           # package a run as a model bundle
+│   ├── api/                # FastAPI Scoring API + load test
 │   ├── rules/              # hold rules with sources (india_holds_2026.json)
 │   └── dashboard/          # Streamlit officer workspace
 ├── docs/
@@ -195,7 +219,7 @@ Freezedesk/
 └── requirements.txt
 ```
 
-**Stack:** Python · DuckDB · pandas · NumPy · PyArrow · scikit-learn · XGBoost · LightGBM · PyTorch · Streamlit · Plotly
+**Stack:** Python · DuckDB · pandas · NumPy · PyArrow · scikit-learn · XGBoost · LightGBM · PyTorch · Streamlit · Plotly · FastAPI
 
 ---
 
