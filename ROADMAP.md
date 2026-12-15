@@ -15,7 +15,7 @@ Every claim in the README links to a run output in `docs/results/`.
 | 4 | Hold Calculator | holds only the tainted amount (FIFO / LIFO / pro-rata) | status quo: whole-account freeze | innocent money held (Rs) vs whole-account freeze on the same cases | **beaten**: frees 22.9% (victim first) to 39% (FIFO / pro-rata) of money a whole-account freeze locks, see docs/results/holds_v4.txt |
 | 5 | Clock Engine | deadlines per hold from a sourced rules file (MHA SOP Jan 2026: 90-day release under Rs 50,000, 15-day grievance, lien within disputed amount; plus editable bank policies) | status quo: deadlines tracked by hand | 100% of deadlines computed and flagged | **built** |
 | 6 | Audit log | who did what, when, why | regulator expectation: full traceability | every action logged, tamper-evident (hash chain) | **built** |
-| 7 | Scoring API | real-time score + reasons over HTTP | target: p99 latency < 50 ms per account | load test | built; test data p99 3 ms lookup / 7 ms real-time; first real-data run 47 ms (1 client) before the SHAP cache, re-test pending |
+| 7 | Scoring API | real-time score + reasons over HTTP | target: p99 latency < 50 ms per account | load test | **beaten** on real data (laptop): p99 5.3 ms lookup, 11.9 ms real-time (1 client); 7.6 / 47.1 ms with 4 parallel clients, see docs/results/api_latency_v4.txt |
 | 8 | CashOut Guard | predicts fast cash-out, suggests a short pause for officer approval | status quo: freeze after money is gone | share of mule cash-outs flagged before they happen | planned |
 | 9 | Demo mode + video | runs on small synthetic data | n/a | one command to try it | planned |
 | later | Request Gate, customer portal, grievance desk, MIS | v2 | | | later |
