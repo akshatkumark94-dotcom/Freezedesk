@@ -1,0 +1,15 @@
+Hold Calculator benchmark on real data (RBIH NFPC), run v4, top 3,000 flagged accounts
+
+Hold Calculator benchmark, run 'v4': 2,994 flagged accounts with disputed credits (of 3,000 flagged)
+  Disputed credits = credits from counterparties that also deal with another known mule
+
+  Whole-account freeze (status quo): Rs 28,302,313,667 locked
+  Victim first (lowest intermediate balance)   holds Rs 21,820,278,303   innocent money released Rs  6,482,035,364 (22.9%)
+  First in, first out                          holds Rs 17,275,800,652   innocent money released Rs 11,026,513,015 (39.0%)
+  Last in, first out                           holds Rs 17,167,071,686   innocent money released Rs 11,135,241,981 (39.3%)
+  Pro-rata                                     holds Rs 17,258,746,376   innocent money released Rs 11,043,567,292 (39.0%)
+
+Saved reports\holds_v4.json
+
+Reading: a whole-account freeze locks Rs 2,830 crore. A lien on the traced disputed money frees Rs 648 crore (22.9%) under the strictest rule (victim first) and about Rs 1,100 crore (39%) under FIFO, LIFO or pro-rata.
+Caveat: disputed credits here are a broad proxy (any credit from a counterparty linked to another known mule). Real complaints name specific credits, which would usually free more.
