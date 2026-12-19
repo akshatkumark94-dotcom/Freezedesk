@@ -286,24 +286,6 @@ def page_overview():
     flagged = Q.score.to_numpy() >= THR
     n_flag = int(flagged.sum())
 
-    # ---- today's work
-    stat = statuses()
-    waiting = sum(1 for a in Q.account_id[flagged] if stat.get(a, "Open") == "Open")
-    hs = clock.load_holds(HOLDS)
-    open_h = hs[hs.released_at.isna()] if len(hs) else hs
-    sm = clock.summary(open_h) if len(open_h) else pd.DataFrame(columns=["status"])
-    log = audit.read(AUDIT)
-    today = date.today().isoformat()
-    n_today = int(log.time.astype(str).str.startswith(today).sum()) if len(log) else 0
-    st.markdown("##### Today's work")
-    cards([("Alerts waiting", f"{waiting:,}", f"of {n_flag:,} flagged accounts not yet reviewed", RED if waiting else LINE),
-           ("Money on hold", rupees(open_h.amount.astype(float).sum()) if len(open_h) else rupees(0),
-            f"{len(open_h):,} open lien{'s' if len(open_h) != 1 else ''}", LINE),
-           ("Deadlines overdue", f"{int(sm.status.isin(['Overdue', 'Breach']).sum()):,}",
-            f"{int((sm.status == 'Due soon').sum()):,} due in the next few days",
-            RED if sm.status.isin(["Overdue", "Breach"]).any() else LINE),
-           ("Actions logged today", f"{n_today:,}", f"{len(log):,} in the audit log in total", LINE)])
-
     # ---- model at the current threshold
     c = S.confusion(y, p, THR)
     st.markdown("##### The model at this threshold")
