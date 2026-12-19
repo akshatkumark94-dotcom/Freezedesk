@@ -7,6 +7,6 @@ lookup    concurrency   4: p50    4.4 ms  p95    6.3 ms  p99    7.6 ms      938 
 lookup    concurrency  16: p50   16.4 ms  p95  124.2 ms  p99  212.1 ms      461 req/s  batch of 1,000: 39 ms   (MISSES the 50 ms target)
 real-time concurrency   1: p50    9.8 ms  p95   10.7 ms  p99   11.9 ms      101 req/s  batch of 1,000: 21 ms   (meets the 50 ms target)
 real-time concurrency   4: p50   32.7 ms  p95   41.4 ms  p99   47.1 ms      121 req/s  batch of 1,000: 22 ms   (meets the 50 ms target)
-Saved reports\api_latency_v4.json
+
 Target p99 < 50 ms: met for lookups up to 4 parallel clients (938 req/s) and for real-time scoring up to 4 (p99 47 ms).
 At 16 parallel clients one process on a laptop saturates; run more processes behind a load balancer for that load.
