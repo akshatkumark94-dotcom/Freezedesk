@@ -18,8 +18,6 @@ import pandas as pd
 from scipy.stats import rankdata
 from sklearn.metrics import average_precision_score, roc_auc_score
 
-MODELS = ["xgboost", "lightgbm", "catboost"]
-
 
 def main():
     ap = argparse.ArgumentParser()
