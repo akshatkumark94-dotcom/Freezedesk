@@ -1,9 +1,5 @@
 """'Guilt by association' signals, built without leaking labels.
 
-Mules work in rings: the same fraudster pays many mules, and mules pay each
-other. So an account is more suspicious if its counterparties also deal with
-KNOWN mules, or if its branch has many known mules.
-
 The catch: an account must never see its own label. So for training rows we
 compute these signals out-of-fold (5 inner folds: each fold only uses labels
 from the other four), and for test rows we use labels from the training rows
