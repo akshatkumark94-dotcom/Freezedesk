@@ -311,8 +311,3 @@ Freezedesk/
 - The hold rules summarise the MHA SOP (January 2026) and court rulings as reported; check them with a legal team before any real use.
 - This is a research and portfolio project, not a production fraud system. Real deployment needs bank data, model-risk review and human sign-off on every action.
 
-<div align="center">
-
-**Built by Akshat Kumar**
-
-</div>
