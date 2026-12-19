@@ -1,8 +1,4 @@
-"""Start the Scoring API.
 
-    python -m freezedesk.api --tag v4                 # http://127.0.0.1:8000/docs
-    set FREEZEDESK_API_KEY=some-secret                # optional: require X-API-Key on every call
-"""
 import argparse
 from pathlib import Path
 
