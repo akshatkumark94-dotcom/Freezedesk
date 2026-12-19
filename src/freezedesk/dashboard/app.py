@@ -17,7 +17,6 @@ import pandas as pd
 import plotly.graph_objects as go
 import plotly.io as pio
 import streamlit as st
-from sklearn.metrics import precision_recall_curve
 
 from freezedesk import audit, clock, holds
 from freezedesk.dashboard.data import Store, case_status, friendly, tags
@@ -42,7 +41,6 @@ HOLD_STATUS = {"Overdue": RED, "Breach": RED, "Due soon": AMBER, "Upcoming": NAV
 BAND = {"High": (RED, "#FDECEA"), "Medium": (AMBER, "#FBF3E4"), "Low": (GREEN, "#EAF4EE")}
 STATUS_COL = {"Open": (NAVY, NAVY_L), "In review": (AMBER, "#FBF3E4"), "Escalated": (RED, "#FDECEA"),
               "Cleared": (GREEN, "#EAF4EE")}
-PAPER = {"LightGBM": (0.9479, 0.7325, 0.6799), "XGBoost": (0.9541, 0.7324, None), "RelGNN (GNN)": (0.9848, 0.8598, 0.7930)}
 MAX_CASES = 6
 HOVER = dict(bgcolor="white", bordercolor=NAVY, font=dict(size=12, color=INK, family="Segoe UI, Arial, sans-serif"),
              align="left")
@@ -284,135 +282,81 @@ Q_band = np.where(Q.score >= THR, "High", np.where(Q.score >= THR * 0.5, "Medium
 
 # ================================================================= pages
 def page_overview():
-    cv = S.metrics["cross_validation"]["ensemble"]
-    hero("Overview", f"{len(S.oof):,} labelled accounts checked out-of-fold · {len(Q):,} accounts scored",
-         [f"run {tag}", S.feat_path.stem])
+    hero("Overview", f"{len(Q):,} accounts scored by run {tag} · alert threshold {THR:.2f}", [f"run {tag}"])
+    flagged = Q.score.to_numpy() >= THR
+    n_flag = int(flagged.sum())
+
+    # ---- today's work
+    stat = statuses()
+    waiting = sum(1 for a in Q.account_id[flagged] if stat.get(a, "Open") == "Open")
+    hs = clock.load_holds(HOLDS)
+    open_h = hs[hs.released_at.isna()] if len(hs) else hs
+    sm = clock.summary(open_h) if len(open_h) else pd.DataFrame(columns=["status"])
+    log = audit.read(AUDIT)
+    today = date.today().isoformat()
+    n_today = int(log.time.astype(str).str.startswith(today).sum()) if len(log) else 0
+    st.markdown("##### Today's work")
+    cards([("Alerts waiting", f"{waiting:,}", f"of {n_flag:,} flagged accounts not yet reviewed", RED if waiting else LINE),
+           ("Money on hold", rupees(open_h.amount.astype(float).sum()) if len(open_h) else rupees(0),
+            f"{len(open_h):,} open lien{'s' if len(open_h) != 1 else ''}", LINE),
+           ("Deadlines overdue", f"{int(sm.status.isin(['Overdue', 'Breach']).sum()):,}",
+            f"{int((sm.status == 'Due soon').sum()):,} due in the next few days",
+            RED if sm.status.isin(["Overdue", "Breach"]).any() else LINE),
+           ("Actions logged today", f"{n_today:,}", f"{len(log):,} in the audit log in total", LINE)])
+
+    # ---- model at the current threshold
     c = S.confusion(y, p, THR)
-    cards([
-        ("ROC-AUC", f"{cv['roc_auc']['mean']:.3f}", f"± {cv['roc_auc']['std']:.3f} over 5 folds", BLUE),
-        ("PR-AUC", f"{cv['pr_auc']['mean']:.3f}", f"paper LightGBM {PAPER['LightGBM'][1]:.3f}", BLUE),
-        ("Mules caught", f"{c['recall']:.0%}", f"{c['tp']:,} of {c['tp'] + c['fn']:,}", TEAL),
-        ("Flags that are mules", f"{c['precision']:.0%}", "precision at this threshold", TEAL),
-        ("Innocent flagged", f"{c['fp']:,}", f"{c['false_alarm_rate']:.2%} of innocent accounts", AMBER),
-        ("In alert queue", f"{int((Q.score >= THR).sum()):,}", "all scored accounts", RED),
-    ])
+    st.markdown("##### The model at this threshold")
+    cards([("Accounts flagged", f"{n_flag:,}", f"{n_flag / len(Q):.2%} of all scored accounts", LINE),
+           ("Mules caught", f"{c['recall']:.0%}", f"{c['tp']:,} of {c['tp'] + c['fn']:,} known mules", GREEN),
+           ("Flags that are mules", f"{c['precision']:.0%}", "of flagged accounts with a known label", LINE),
+           ("Innocent flagged", f"{c['fp']:,}", f"{c['false_alarm_rate']:.2%} of known innocent accounts", AMBER)])
+    st.caption("Mules caught, flags that are mules and innocent flagged are measured on labelled accounts, with "
+               "out-of-fold scores (each account scored by a model that never saw its label). Move the threshold in "
+               "the sidebar and every number on this page updates.")
 
-    a, b = st.columns([1.25, 1], gap="large")
+    a, b = st.columns([1, 1.15], gap="large")
     with a, st.container(border=True):
-        st.markdown("##### Against the published benchmark")
-        rows = [("Paper · XGBoost", *PAPER["XGBoost"][:2], SLATE), ("Paper · LightGBM", *PAPER["LightGBM"][:2], SLATE),
-                ("FreezeDesk", cv["roc_auc"]["mean"], cv["pr_auc"]["mean"], BLUE),
-                ("Paper · RelGNN (graph)", *PAPER["RelGNN (GNN)"][:2], "#cbd5e1")]
-        fig = go.Figure()
-        for i, metric in enumerate(("ROC-AUC", "PR-AUC")):
-            fig.add_trace(go.Bar(y=[r[0] for r in rows], x=[r[1 + i] for r in rows], orientation="h", name=metric,
-                                 marker_color=[r[3] for r in rows], marker_pattern_shape="" if i == 0 else "/",
-                                 text=[f"{r[1 + i]:.3f}" for r in rows], textposition="outside",
-                                 hovertemplate="%{y}<br>" + metric + " %{x:.3f}<extra></extra>"))
-        fig.update_layout(barmode="group", xaxis_range=[0, 1.12], yaxis_autorange="reversed", bargap=0.3,
-                          legend=dict(y=1.12))
-        chart(fig, 330)
-        st.caption("Solid = ROC-AUC, striped = PR-AUC. Same RBIH NFPC dataset (arXiv 2610.21314). "
-                   "The graph model (RelGNN) is the next target on the roadmap.")
-    with b, st.container(border=True):
-        st.markdown("##### How well scores separate mules")
-        fig = go.Figure()
-        for lbl, col, name in ((0, SLATE, "Normal"), (1, RED, "Mule")):
-            fig.add_trace(go.Histogram(x=p[y == lbl], name=name, marker_color=col, opacity=0.8,
-                                       histnorm="percent", xbins=dict(start=0, end=1, size=0.025)))
-        fig.add_vline(x=THR, line_dash="dot", line_color=INK, annotation_text=f"threshold {THR:.2f}",
-                      annotation_position="top")
-        fig.update_layout(barmode="overlay", xaxis_title="Mule score", yaxis_title="% of group", yaxis_type="log")
-        chart(fig, 330)
-        st.caption("Each group adds up to 100%. Log scale so the small mule group stays visible.")
-
-    t = S.metrics.get("time_split", {}).get("ensemble")
-    if t:
-        st.markdown("##### Realistic test: trained on older accounts, tested on the newest 20%")
-        cards([("ROC-AUC", f"{t['roc_auc']:.3f}", "time split", SLATE),
-               ("PR-AUC", f"{t['pr_auc']:.3f}", "time split", SLATE),
-               ("Precision", f"{t['precision']:.0%}", "at the chosen threshold", SLATE),
-               ("Top 1% that are mules", f"{t['precision_top_1%']:.0%}", "highest scores", SLATE)])
-
-    bands = pd.Series(Q_band).value_counts().reindex(["High", "Medium", "Low"]).fillna(0).astype(int)
-    st.markdown("##### All scored accounts by risk band")
-    cards([(f"{b} risk", f"{n:,}", f"{n / len(Q):.1%} of accounts", BAND[b][0]) for b, n in bands.items()])
-
-
-def page_threshold():
-    hero("Threshold explorer", "Lower catches more mules but puts more innocent people in the queue.",
-         [f"threshold {THR:.2f}"])
-    c = S.confusion(y, p, THR)
-    cards([("Mules caught", f"{c['tp']:,}", f"{c['recall']:.0%} recall", TEAL),
-           ("Mules missed", f"{c['fn']:,}", "score below threshold", AMBER),
-           ("Innocent flagged", f"{c['fp']:,}", f"{c['false_alarm_rate']:.2%} false alarm rate", RED),
-           ("Innocent left alone", f"{c['tn']:,}", "correctly not flagged", GREEN)])
-    grid = np.round(np.arange(0.02, 0.99, 0.01), 2)
-    curve = pd.DataFrame([{"t": t, **S.confusion(y, p, t)} for t in grid])
-    a, b = st.columns(2, gap="large")
-    with a, st.container(border=True):
-        st.markdown("##### Precision vs recall")
-        pr, rc, _ = precision_recall_curve(y, p)
-        fig = go.Figure(go.Scatter(x=rc, y=pr, mode="lines", line=dict(color=BLUE, width=2), name="all thresholds",
-                                   hovertemplate="recall %{x:.2f}<br>precision %{y:.2f}<extra></extra>"))
-        fig.add_trace(go.Scatter(x=[c["recall"]], y=[c["precision"]], mode="markers", name="current",
-                                 marker=dict(color=RED, size=13, line=dict(color="white", width=2))))
-        fig.update_layout(xaxis_title="Recall (mules caught)", yaxis_title="Precision (flags correct)",
-                          xaxis_range=[0, 1], yaxis_range=[0, 1.02])
-        chart(fig)
+        st.markdown("##### Who gets flagged")
+        lab = Q.is_mule
+        parts = [("Known mule", int((flagged & (lab == 1)).sum()), RED),
+                 ("Known innocent", int((flagged & (lab == 0)).sum()), AMBER),
+                 ("No label yet", int((flagged & lab.isna()).sum()), TEAL)]
+        fig = go.Figure(go.Pie(
+            labels=["Not flagged"] + [x[0] for x in parts], values=[len(Q) - n_flag] + [x[1] for x in parts],
+            hole=0.68, sort=False, direction="clockwise", rotation=90,
+            marker=dict(colors=["#E4E8EE"] + [x[2] for x in parts], line=dict(color="white", width=2)),
+            textinfo="none", hovertemplate="%{label}<br>%{value:,} accounts (%{percent})<extra></extra>"))
+        fig.add_annotation(text=f"<b>{n_flag / len(Q):.1%}</b><br><span style='font-size:12px;color:{MUTED}'>"
+                                f"flagged</span>", x=0.5, y=0.5, showarrow=False, font=dict(size=26, color=INK))
+        fig.update_layout(showlegend=False, margin=dict(l=0, r=0, t=8, b=8))
+        chart(fig, 250)
+        rows = "".join(f'<div><span style="display:inline-block;width:10px;height:10px;border-radius:2px;'
+                       f'background:{col};margin-right:8px"></span>{lbl}</div><div>{n:,}</div>'
+                       for lbl, n, col in [("Not flagged", len(Q) - n_flag, "#C9D0DA")] + parts)
+        st.markdown(f'<div class="fd-kv" style="margin-bottom:.8rem">{rows}</div>', unsafe_allow_html=True)
+        st.caption("\"No label yet\" are accounts the bank has not classified: these are the new leads.")
     with b, st.container(border=True):
         st.markdown("##### What each threshold costs")
+        grid = np.round(np.arange(0.02, 0.99, 0.01), 2)
+        curve = pd.DataFrame([{"t": t, **S.confusion(y, p, t)} for t in grid])
+        curve["queue"] = [int((Q.score >= t).sum()) for t in grid]
         fig = go.Figure()
-        fig.add_trace(go.Scatter(x=curve.t, y=curve.tp, name="Mules caught", line=dict(color=TEAL, width=2),
+        fig.add_trace(go.Scatter(x=curve.t, y=curve.tp, name="Mules caught", line=dict(color=GREEN, width=2),
                                  hovertemplate="threshold %{x:.2f}<br>%{y:,} mules caught<extra></extra>"))
         fig.add_trace(go.Scatter(x=curve.t, y=curve.fp, name="Innocent flagged", line=dict(color=RED, width=2),
                                  hovertemplate="threshold %{x:.2f}<br>%{y:,} innocent flagged<extra></extra>"))
-        fig.add_vline(x=THR, line_dash="dot", line_color=INK)
-        fig.update_layout(xaxis_title="Threshold", yaxis_title="Accounts")
-        chart(fig)
-    st.markdown("##### Trade-off table")
-    tbl = curve[curve.t.isin(np.round(np.arange(0.05, 0.96, 0.05), 2))]
-    st.dataframe(tbl[["t", "tp", "fp", "precision", "recall"]], hide_index=True, width="stretch",
-                 column_config={
-                     "t": st.column_config.NumberColumn("Threshold", format="%.2f"),
-                     "tp": st.column_config.NumberColumn("Mules caught", format="localized"),
-                     "fp": st.column_config.NumberColumn("Innocent flagged", format="localized"),
-                     "precision": st.column_config.ProgressColumn("Precision", min_value=0, max_value=1, format="percent"),
-                     "recall": st.column_config.ProgressColumn("Recall", min_value=0, max_value=1, format="percent")})
-
-
-def page_signals():
-    hero("Why the model decides", "Which signals move the score most, measured with SHAP on the time-split model.")
-    a, b = st.columns([1.1, 1], gap="large")
-    with a, st.container(border=True):
-        st.markdown("##### Top 15 signals")
-        top = S.shap.head(15)[::-1]
-        fig = go.Figure(go.Bar(x=top.values, y=[friendly(i) for i in top.index], orientation="h",
-                               marker_color=BLUE, hovertemplate="%{y}<br>avg impact %{x:.3f}<extra></extra>"))
-        fig.update_layout(xaxis_title="Average impact (mean |SHAP|)")
-        chart(fig, 520)
-    with b, st.container(border=True):
-        st.markdown("##### Mules vs normal accounts on one signal")
-        num = [c for c in S.shap.index[:40] if not c.startswith(("product_code", "scheme_code", "product_family"))]
-        sig = st.selectbox("Signal", num, format_func=friendly, label_visibility="collapsed")
-        d = cached(tag, "signal", sig)
-        d = d[pd.to_numeric(d[sig], errors="coerce").notna()]
-        d[sig] = d[sig].astype(float).replace([np.inf, -np.inf], np.nan)
-        d = d.dropna()
-        if d.empty:
-            st.caption("No numeric values for this signal.")
-            return
-        lo, hi = d[sig].quantile([0.01, 0.99])
-        d = d[(d[sig] >= lo) & (d[sig] <= hi)]
-        fig = go.Figure()
-        for lbl, col, name in ((0, SLATE, "Normal"), (1, RED, "Mule")):
-            fig.add_trace(go.Histogram(x=d.loc[d.is_mule == lbl, sig], name=name, marker_color=col, opacity=0.75,
-                                       histnorm="percent", nbinsx=40))
-        fig.update_layout(barmode="overlay", xaxis_title=friendly(sig), yaxis_title="% of group")
-        chart(fig, 400)
-        m = d.groupby("is_mule")[sig].median()
-        st.caption(f"Median: normal **{fmt(m.get(0, np.nan))}**, mule **{fmt(m.get(1, np.nan))}** "
-                   "(1st to 99th percentile shown).")
+        fig.add_trace(go.Scatter(x=curve.t, y=curve.queue, name="Alerts in queue", line=dict(color=NAVY, width=2,
+                                 dash="dot"), hovertemplate="threshold %{x:.2f}<br>%{y:,} alerts<extra></extra>"))
+        fig.add_vline(x=THR, line_color=INK, line_width=1)
+        fig.add_annotation(x=THR, y=1, yref="paper", text=f"now {THR:.2f}", showarrow=False, yanchor="bottom",
+                           font=dict(size=11, color=INK))
+        fig.update_layout(xaxis_title="Threshold", yaxis=dict(title="Accounts (log scale)", type="log", dtick=1),
+                          legend=dict(orientation="h", y=-0.28, x=0), margin=dict(t=28))
+        chart(fig, 360)
+        cards([("Mules missed", f"{c['fn']:,}", "score below the threshold", AMBER),
+               ("Innocent left alone", f"{c['tn']:,}", "correctly not flagged", LINE)])
+        st.caption("Lower the threshold to catch more mules, at the cost of more innocent accounts in the queue.")
 
 
 def page_fairness():
@@ -1035,79 +979,6 @@ def render_case(acc):
                        type="primary", icon=":material/picture_as_pdf:")
 
 
-@st.cache_data(show_spinner=False)
-def run_summary(processed, run_tags):
-    rows, curves = [], {}
-    for t in run_tags:
-        sfx = f"_{t}" if t else ""
-        try:
-            m = json.loads((Path("reports") / f"metrics{sfx}.json").read_text())
-            o = pd.read_parquet(Path(processed) / f"oof_predictions{sfx}.parquet", columns=["is_mule", "ensemble"])
-        except (FileNotFoundError, KeyError):
-            continue
-        cv = m["cross_validation"]["ensemble"]
-        ts = m.get("time_split", {}).get("ensemble", {})
-        rows.append({"run": t, "features": Path(m["features"]).stem, "signals": m.get("n_features"),
-                     "graph": "yes" if m.get("association") else "no",
-                     "roc": cv["roc_auc"]["mean"], "roc_sd": cv["roc_auc"]["std"],
-                     "pr": cv["pr_auc"]["mean"], "pr_sd": cv["pr_auc"]["std"],
-                     "f1": cv.get("f1", {}).get("mean"), "prec": cv.get("precision", {}).get("mean"),
-                     "rec": cv.get("recall", {}).get("mean"),
-                     "held": cv.get("innocent_accounts_held", {}).get("mean"),
-                     "ts_pr": ts.get("pr_auc"), "ts_prec": ts.get("precision")})
-        pr, rc, _ = precision_recall_curve(o["is_mule"], o["ensemble"])
-        step = max(len(pr) // 400, 1)
-        curves[t] = (rc[::step], pr[::step])
-    return pd.DataFrame(rows), curves
-
-
-def page_compare():
-    hero("Compare runs", "Every trained model run side by side, all measured the same way (5-fold cross-validation).")
-    df, curves = run_summary(str(PROC), tuple(available))
-    if df.empty:
-        st.info("No runs with metrics found.")
-        return
-    best = df.loc[df.pr.idxmax()]
-    lgb = PAPER["LightGBM"][1]
-    cards([("Runs", f"{len(df)}", ", ".join(df.run), SLATE),
-           ("Best PR-AUC", f"{best.pr:.3f}", f"run {best.run}", BLUE),
-           ("vs paper LightGBM", f"{best.pr - lgb:+.3f}", f"paper {lgb:.3f}", GREEN if best.pr > lgb else AMBER),
-           (("Ahead of graph model" if best.pr > PAPER["RelGNN (GNN)"][1] else "Gap to graph model"),
-            f"{abs(PAPER['RelGNN (GNN)'][1] - best.pr):.3f}", "RelGNN PR-AUC 0.860", SLATE)])
-    pal = [BLUE, AMBER, TEAL, "#7c3aed", "#db2777", SLATE]
-    a, b = st.columns(2, gap="large")
-    with a, st.container(border=True):
-        st.markdown("##### PR-AUC by run (with spread across folds)")
-        fig = go.Figure(go.Bar(x=df.run, y=df.pr, error_y=dict(type="data", array=df.pr_sd, color=MUTED),
-                               marker_color=[pal[i % len(pal)] for i in range(len(df))],
-                               text=df.pr.map("{:.3f}".format), textposition="outside",
-                               hovertemplate="%{x}<br>PR-AUC %{y:.3f}<extra></extra>"))
-        for nm, (_, prv, _) in PAPER.items():
-            if nm != "XGBoost":
-                fig.add_hline(y=prv, line_dash="dot", line_color=MUTED, annotation_text=f"paper {nm} {prv:.3f}",
-                              annotation_position="top right")
-        fig.update_layout(yaxis_range=[0, 1.1], yaxis_title="PR-AUC", showlegend=False)
-        chart(fig)
-    with b, st.container(border=True):
-        st.markdown("##### Precision vs recall")
-        fig = go.Figure()
-        for i, (t, (rc, pr)) in enumerate(curves.items()):
-            fig.add_trace(go.Scatter(x=rc, y=pr, mode="lines", name=t, line=dict(color=pal[i % len(pal)], width=2),
-                                     hovertemplate=t + "<br>recall %{x:.2f}<br>precision %{y:.2f}<extra></extra>"))
-        fig.update_layout(xaxis_title="Recall", yaxis_title="Precision", xaxis_range=[0, 1], yaxis_range=[0, 1.02])
-        chart(fig)
-    st.markdown("##### Full comparison")
-    pct = lambda c: st.column_config.ProgressColumn(c, min_value=0, max_value=1, format="%.3f")  # noqa: E731
-    st.dataframe(df, hide_index=True, width="stretch", column_config={
-        "run": "Run", "features": "Feature set", "signals": "Signals", "graph": "Graph signals",
-        "roc": pct("ROC-AUC"), "roc_sd": st.column_config.NumberColumn("± ROC", format="%.3f"),
-        "pr": pct("PR-AUC"), "pr_sd": st.column_config.NumberColumn("± PR", format="%.3f"),
-        "f1": pct("F1"), "prec": pct("Precision"), "rec": pct("Recall"),
-        "held": st.column_config.NumberColumn("Innocent held / fold", format="%.0f"),
-        "ts_pr": pct("Time-split PR-AUC"), "ts_prec": pct("Time-split precision")})
-    st.caption("Higher PR-AUC is the main goal: it measures how well rare mules are found without flagging innocents.")
-
-
 # ---------------------------------------------------------------- hold calculator, clock engine, audit log
 def hold_section(acc, r):
     with st.container(border=True):
@@ -1301,9 +1172,6 @@ def page_audit():
 
 PAGES = {
     "overview": st.Page(page_overview, title="Overview", icon=":material/dashboard:", default=True),
-    "compare": st.Page(page_compare, title="Compare runs", icon=":material/compare_arrows:", url_path="compare"),
-    "threshold": st.Page(page_threshold, title="Threshold explorer", icon=":material/tune:", url_path="threshold"),
-    "signals": st.Page(page_signals, title="Why the model decides", icon=":material/insights:", url_path="signals"),
     "fairness": st.Page(page_fairness, title="Fairness", icon=":material/balance:", url_path="fairness"),
     "queue": st.Page(page_queue, title="Alert queue", icon=":material/notifications_active:", url_path="queue"),
     "investigate": st.Page(page_investigate, title="Account investigation", icon=":material/person_search:",
@@ -1312,7 +1180,7 @@ PAGES = {
     "holds": st.Page(page_holds, title="Holds and deadlines", icon=":material/schedule:", url_path="holds"),
     "audit": st.Page(page_audit, title="Audit log", icon=":material/history_edu:", url_path="audit"),
 }
-nav = st.navigation({"Model": [PAGES[k] for k in ("overview", "compare", "threshold", "signals", "fairness")],
+nav = st.navigation({"Model": [PAGES[k] for k in ("overview", "fairness")],
                      "Operations": [PAGES[k] for k in ("queue", "investigate", "ring", "holds", "audit")]})
 with st.sidebar:
     st.divider()

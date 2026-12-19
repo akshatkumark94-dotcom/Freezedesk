@@ -123,7 +123,10 @@ A plain-language walkthrough is in the [technical guide (PDF)](docs/FreezeDesk_T
 
 ### 🖥️ Officer console
 
-A formal, bank-style dashboard with ten pages in two sections: **Model** (overview, compare runs, threshold explorer, why the model decides, fairness) and **Operations** (alert queue, account investigation, ring investigation, holds and deadlines, audit log).
+A formal, bank-style dashboard with seven pages in two sections: **Model** (overview, fairness) and **Operations** (alert queue, account investigation, ring investigation, holds and deadlines, audit log).
+
+- **Overview:** today's work (alerts waiting, money on hold, overdue deadlines, actions logged), the model at the current threshold, who gets flagged, and what each threshold costs. Move the threshold slider and every number updates.
+- **Fairness:** false alarms by gender, branch type, scheme and product.
 
 <p align="center"><img src="docs/img/case_investigation.png" width="85%" alt="Account investigation"/></p>
 
