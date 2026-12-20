@@ -57,6 +57,69 @@ FRIENDLY = {
     "mean_amt": "Average transaction (Rs)",
     "median_amt": "Typical transaction (Rs)",
     "std_amt": "Spread of transaction amounts",
+    "first30_in_share": "Share of all money in that arrived in its first 30 days",
+    "last30_in_share": "Share of all money in that arrived in the last 30 days",
+    "avg_balance": "Average balance (Rs)",
+    "monthly_avg_balance": "Monthly average balance (Rs)",
+    "quarterly_avg_balance": "Quarterly average balance (Rs)",
+    "daily_avg_balance": "Daily average balance (Rs)",
+    "num_chequebooks": "Cheque books issued",
+    "nomination": "Has a nominee",
+    "cheque_availed": "Has a cheque book",
+    "kyc_compliant": "KYC compliant",
+    "rural_branch": "Rural branch",
+    "mobile_updated": "Mobile number changed",
+    "cust_age": "Customer age (years)",
+    "relationship_days": "Days as a customer of the bank",
+    "days_since_address_update": "Days since address change",
+    "pan": "PAN on file",
+    "aadhaar": "Aadhaar on file",
+    "passport": "Passport on file",
+    "mobile_banking": "Uses mobile banking",
+    "internet_banking": "Uses internet banking",
+    "atm_card": "Has an ATM card",
+    "demat": "Has a demat account",
+    "credit_card": "Has a credit card",
+    "fastag": "Has a FASTag",
+    "pin_mismatch": "Address PIN code differs from branch",
+    "far_from_branch": "Lives far from its branch",
+    "joint": "Joint account",
+    "nri": "NRI account",
+    "cust_n_accounts": "Accounts held by the same customer",
+    "loan_count": "Loans held by the customer",
+    "cc_count": "Cash-credit accounts held",
+    "od_count": "Overdraft accounts held",
+    "ka_count": "Kisan accounts held",
+    "sa_count": "Savings accounts held",
+    "loan_sum": "Total loan amount (Rs)",
+    "cc_sum": "Total cash-credit amount (Rs)",
+    "od_sum": "Total overdraft amount (Rs)",
+    "ka_sum": "Total Kisan account amount (Rs)",
+    "sa_sum": "Total savings amount (Rs)",
+    "n_credit": "Number of credits (money in)",
+    "n_mcc": "Number of different merchant types",
+    "n_channels": "Number of different channels used",
+    "weekend_share": "Share of activity on weekends",
+    "tiny_share": "Share of tiny transactions (test payments)",
+    "cash_share": "Share of transactions in cash",
+    "cash_out_amt": "Cash withdrawn (Rs)",
+    "atm_deposit_share": "Share of money in deposited at ATMs",
+    "n_ips": "Number of different IP addresses",
+    "ip_share": "Share of transactions with an IP address",
+    "geo_spread": "How spread out its transaction locations are",
+    "mean_balance_after": "Average balance after a transaction (Rs)",
+    "min_balance_after": "Lowest balance after a transaction (Rs)",
+    "debit_to_zero_share": "Share of debits that empty the account",
+    "turnover_to_balance": "Money in / average balance",
+    "max_day_in_to_balance": "Biggest day of money in / average balance",
+    "cp_max_degree": "Most accounts sharing one of its counterparties",
+    "cp_exclusive_share": "Share of counterparties used by this account only",
+    "max_in_day": "Most money in on a single day (Rs)",
+    "credit_day_share": "Share of active days with money in",
+    "std_tx_day": "Day-to-day variation in activity",
+    "ip_mean_accounts": "Average accounts sharing its IP addresses",
+    "n_small_shared_ips": "IP addresses shared with a few other accounts",
+    "tx_per_active_day": "Transactions per active day",
 }
 
 
@@ -133,9 +196,27 @@ class Store:
     def aid(account_id: str) -> int:
         return int(re.search(r"(\d+)$", account_id).group(1))
 
+    def _extra_path(self):
+        """Signals computed during training (association signals), not stored in the features file.
+
+        Written by train.py as data/processed/assoc_<tag>.parquet; older runs fall back to the API
+        bundle (models/bundle_<tag>/features.parquet), which holds the same values."""
+        sfx = f"_{self.tag}" if self.tag else ""
+        for p in (self.processed / f"assoc{sfx}.parquet", Path("models") / f"bundle{sfx}" / "features.parquet"):
+            if p.exists():
+                return p
+        return None
+
     def profile(self, account_id: str) -> pd.Series:
         f = self._q("SELECT * FROM read_parquet(?) WHERE account_id = ?", [self.feat_path.as_posix(), account_id])
-        return f.iloc[0] if len(f) else pd.Series(dtype=object)
+        row = f.iloc[0] if len(f) else pd.Series(dtype=object)
+        extra = self._extra_path()
+        if extra is not None:
+            e = self._q("SELECT * FROM read_parquet(?) WHERE account_id = ?", [extra.as_posix(), account_id])
+            if len(e):
+                e = e.iloc[0].drop("account_id")
+                row = pd.concat([row, e[[c for c in e.index if c not in row.index or pd.isna(row.get(c))]]])
+        return row
 
     def weekly(self, account_id: str) -> pd.DataFrame:
         if not self.has_activity:

@@ -336,7 +336,8 @@ def final_scores(raw, feats, drop, assoc, oof):
     scores = scores.merge(reasons, on="account_id", how="left")
     scores["flagged"] = scores["score"] >= thr
     scores["rank"] = scores["score"].rank(ascending=False, method="first").astype(int)
-    return scores.sort_values("rank").reset_index(drop=True), thr
+    assoc_vals = everyone[["account_id"] + [c for c in cols if c.startswith("assoc")]]
+    return scores.sort_values("rank").reset_index(drop=True), thr, assoc_vals
 
 
 def main():
@@ -406,8 +407,10 @@ def main():
     out = Path("data/processed")
     oof.to_parquet(out / f"oof_predictions{sfx}.parquet", index=False)
     print("\nScoring every account (final model) ...", flush=True)
-    scores, thr = final_scores(raw, feats, drop, assoc, oof)
+    scores, thr, assoc_vals = final_scores(raw, feats, drop, assoc, oof)
     scores.to_parquet(out / f"scores{sfx}.parquet", index=False)
+    if assoc_vals.shape[1] > 1:      # signals made during training, so the dashboard can show their values
+        assoc_vals.to_parquet(out / f"assoc{sfx}.parquet", index=False)
     report["final_threshold"] = thr
     (REPORTS / f"metrics{sfx}.json").write_text(json.dumps(report, indent=2))
     print(f"  {len(scores):,} accounts scored, {int(scores.flagged.sum()):,} above the alert threshold ({thr:.3f})")
