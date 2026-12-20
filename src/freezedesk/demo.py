@@ -211,7 +211,7 @@ def write(bank, raw, label_share, seed):
     bal = np.where(is_mule, bal * rng.uniform(0.2, 1.0, n), bal)
     frozen = is_mule & (rng.random(n) < 0.7)
     kyc = bank["opened"] + pd.to_timedelta(rng.integers(0, 2000, n), unit="D")
-    kyc = pd.Series(np.minimum(kyc, pd.Timestamp("2026-12-01")))
+    kyc = pd.Series(kyc).clip(upper=pd.Timestamp("2026-12-01"))
     pd.DataFrame({
         "account_id": acct, "account_status": np.where(frozen, "frozen", "active"),
         "product_code": rng.choice([101, 123, 226, 305], n), "currency_code": 1,
@@ -235,7 +235,7 @@ def write(bank, raw, label_share, seed):
     yn = lambda p: np.where(rng.random(n) < p, "Y", "N")  # noqa: E731
     dob = pd.Timestamp("2026-01-01") - pd.to_timedelta(
         np.where(is_mule, rng.integers(19, 40, n), rng.integers(19, 75, n)) * 365, unit="D")
-    rel = np.minimum(bank["opened"], bank["opened"] - pd.to_timedelta(rng.integers(0, 3000, n), unit="D"))
+    rel = pd.Series(bank["opened"] - pd.to_timedelta(rng.integers(0, 3000, n), unit="D"))  # always before opening
     pd.DataFrame({
         "customer_id": cust, "date_of_birth": _d(dob), "relationship_start_date": _d(rel),
         "pan_available": yn(0.8), "aadhaar_available": yn(0.95), "passport_available": yn(0.15),
@@ -289,7 +289,7 @@ def step(title, *args):
 def launch():
     try:
         step("Opening the officer console (Ctrl+C to stop)", "freezedesk.dashboard", "--tag", TAG,
-             "--raw", str(RAW), "--org", ORG)
+             "--raw", RAW.as_posix(), "--org", ORG)
     except KeyboardInterrupt:
         print("\nConsole stopped. Open it again with:  python -m freezedesk.demo --launch-only")
 
@@ -309,10 +309,10 @@ def main():
     print(f"== Inventing a bank with {a.accounts:,} accounts in {RAW}", flush=True)
     n_tx, n_mule, n_lab = write(Bank(a.accounts, a.mule_rate, a.seed).build(), RAW, a.labelled, a.seed)
     print(f"   {n_tx:,} transactions, {n_mule} mules, {n_lab:,} labelled accounts")
-    step("Building features", "freezedesk.build_features", str(RAW), "--out", str(FEATS), "--buckets", "4")
-    step("Training and checking the models", "freezedesk.train", str(RAW), "--features", str(FEATS), "--tag", TAG)
-    step("Packaging the model for the Scoring API", "freezedesk.export", str(RAW), "--tag", TAG)
-    step("Preparing the console", "freezedesk.dashboard.prepare", "--tag", TAG, "--raw", str(RAW))
+    step("Building features", "freezedesk.build_features", RAW.as_posix(), "--out", FEATS.as_posix(), "--buckets", "4")
+    step("Training and checking the models", "freezedesk.train", RAW.as_posix(), "--features", FEATS.as_posix(), "--tag", TAG)
+    step("Packaging the model for the Scoring API", "freezedesk.export", RAW.as_posix(), "--tag", TAG)
+    step("Preparing the console", "freezedesk.dashboard.prepare", "--tag", TAG, "--raw", RAW.as_posix())
     print("\nDemo ready. Scoring API:  python -m freezedesk.api --tag demo")
     if not a.no_launch:
         launch()
