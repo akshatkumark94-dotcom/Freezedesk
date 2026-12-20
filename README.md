@@ -12,7 +12,9 @@
 ![API p99](https://img.shields.io/badge/API%20p99-5.3%20ms-1F3A5F)
 ![Runs on](https://img.shields.io/badge/runs%20on-an%208%20GB%20laptop-B7791F)
 
-[The problem](#problem) · [Results](#results) · [How it works](#how) · [Modules](#modules) · [Quick start](#quickstart) · [Honesty checks](#honesty)
+[The problem](#problem) · [Results](#results) · [How it works](#how) · [Modules](#modules) · [Try the demo](#demo) · [Quick start](#quickstart) · [Honesty checks](#honesty)
+
+**▶️ [Watch the 1-minute demo video](docs/video/FreezeDesk_demo.mp4)**
 
 </div>
 
@@ -198,9 +200,31 @@ Optional API key (`FREEZEDESK_API_KEY`), every call logged, interactive docs at 
 
 ---
 
+<a id="demo"></a>
+
+## 🎬 Try the demo (no download, about 2 minutes)
+
+```bash
+git clone https://github.com/akshatkumark94-dotcom/Freezedesk.git
+cd Freezedesk
+pip install -r requirements.txt
+python -m freezedesk.demo
+```
+
+This invents a small bank of 5,000 accounts in the same file layout as the real dataset, with ordinary customers and mule rings, then runs the full pipeline (features, models, Scoring API bundle, console) and opens the officer console in your browser. Every account in the demo is made up, and the demo's scores say nothing about real-data performance: see [Results](#results) for that.
+
+| Command | What it does |
+|---|---|
+| `python -m freezedesk.demo` | build the demo bank and open the console |
+| `python -m freezedesk.demo --launch-only` | open the console again later |
+| `python -m freezedesk.api --tag demo` | start the Scoring API on the demo bank |
+| `python -m freezedesk.demo --accounts 20000 --seed 3` | a bigger or different bank |
+
+---
+
 <a id="quickstart"></a>
 
-## 🚀 Quick start
+## 🚀 Quick start (real data)
 
 ```bash
 git clone https://github.com/akshatkumark94-dotcom/Freezedesk.git
@@ -283,6 +307,7 @@ Freezedesk/
 │   ├── rules/              # hold rules with their sources
 │   ├── audit.py            # hash-chained audit log
 │   ├── export.py           # package a run for serving
+│   ├── demo.py             # invented demo bank + one-command demo
 │   ├── api/                # FastAPI Scoring API + load test
 │   └── dashboard/          # Streamlit officer console + PDF case reports
 ├── tests/                  # unit tests
@@ -304,7 +329,8 @@ Freezedesk/
 - [x] Officer console: queue, investigation, money trail, rings, PDF reports
 - [x] Hold Calculator, Clock Engine and hash-chained audit log
 - [x] Scoring API under 50 ms
-- [ ] Demo mode on realistic synthetic data, with a hosted public demo
+- [x] One-command demo mode on invented data
+- [ ] Hosted public demo
 - [ ] CashOut Guard: spot accounts about to cash out, before the money leaves
 - [ ] Transaction-sequence model to close the gap to the paper's graph model
 
@@ -317,3 +343,8 @@ Freezedesk/
 - The hold rules summarise the MHA SOP (January 2026) and court rulings as reported; check them with a legal team before any real use.
 - This is a research and portfolio project, not a production fraud system. Real deployment needs bank data, model-risk review and human sign-off on every action.
 
+---
+
+## 📄 License
+
+[MIT](LICENSE) © 2026 Akshat Kumar. The RBIH NFPC dataset has its own terms and is not covered by this license.

@@ -9,6 +9,7 @@ description = "Money-mule account detection for Indian banks, trained and tested
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "Akshat Kumar" }]
+license = { text = "MIT" }
 dependencies = [
   "pandas>=2.2",
   "pyarrow>=16",

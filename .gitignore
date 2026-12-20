@@ -1,6 +1,7 @@
 # Data never goes to GitHub (size + dataset terms)
 data/raw/*
 data/processed/*
+data/demo/
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 kaggle.json
