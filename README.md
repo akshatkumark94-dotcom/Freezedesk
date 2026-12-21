@@ -1,28 +1,29 @@
-<div align="center">
+<img src="docs/img/banner.png" alt="FreezeDesk: catch the mule, freeze only the stolen money, prove every step" width="100%"/>
 
-# 🛡️ FreezeDesk
+[![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](#quickstart)
+[![Real bank data](https://img.shields.io/badge/data-RBIH%20NFPC%20real%20bank%20data-2F7D4F)](#data)
+[![PR-AUC](https://img.shields.io/badge/PR--AUC-0.746-1F3A5F)](#results)
+[![API p99](https://img.shields.io/badge/API%20p99-5.3%20ms-1F3A5F)](#api)
+[![8 GB laptop](https://img.shields.io/badge/runs%20on-an%208%20GB%20laptop-B7791F)](#how)
+[![License: MIT](https://img.shields.io/badge/license-MIT-5B6B80)](LICENSE)
 
-### Catch the mule. Freeze only the stolen money. Prove every step.
+**FreezeDesk** is an end-to-end workbench for catching money-mule accounts in Indian banks and responding fairly. It scores every account, explains each score in plain English, works out how much of the balance is really stolen money, tracks every legal deadline on a hold, and records each officer action in a log that cannot be quietly edited. It was built and tested on the RBIH NFPC dataset: 160,153 real bank accounts and about 400 million transactions.
 
-**An end-to-end money-mule detection and response workbench for Indian banks,<br/>trained and tested on real bank data (RBIH NFPC: 160,153 accounts, ~400 million transactions).**
+> **Try it in two minutes, no download:**
+> ```bash
+> git clone https://github.com/akshatkumark94-dotcom/Freezedesk.git && cd Freezedesk
+> pip install -r requirements.txt
+> python -m freezedesk.demo
+> ```
+> ▶️ Or [watch the 1-minute demo video](docs/video/FreezeDesk_demo.mp4).
 
-![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
-![Data](https://img.shields.io/badge/data-RBIH%20NFPC%20real%20bank%20data-2F7D4F)
-![PR-AUC](https://img.shields.io/badge/PR--AUC-0.746-1F3A5F)
-![API p99](https://img.shields.io/badge/API%20p99-5.3%20ms-1F3A5F)
-![Runs on](https://img.shields.io/badge/runs%20on-an%208%20GB%20laptop-B7791F)
-
-[The problem](#problem) · [Results](#results) · [How it works](#how) · [Modules](#modules) · [Try the demo](#demo) · [Quick start](#quickstart) · [Honesty checks](#honesty)
-
-**▶️ [Watch the 1-minute demo video](docs/video/FreezeDesk_demo.mp4)**
-
-</div>
+**On this page:** [The problem](#problem) · [Results](#results) · [How it works](#how) · [The console](#modules) · [Try the demo](#demo) · [Quick start](#quickstart) · [FAQ](#faq) · [Honesty checks](#honesty)
 
 ---
 
 <a id="problem"></a>
 
-## 🎯 The problem
+## The problem
 
 Fraudsters never keep stolen money in their own accounts. They push it through **mule accounts**: accounts that are rented, sold, or opened by people who were tricked. By the time a victim complains, the money has already hopped through several mules.
 
@@ -32,13 +33,13 @@ Banks are stuck between two bad options:
 |---|---|
 | The money is gone before anyone acts. | Whole accounts are locked: salaries, savings, rent, all of it. Innocent customers suffer, and the bank faces complaints and court orders. |
 
-**FreezeDesk sits in the middle.** It finds likely mules early, explains *why* in plain English, works out exactly how much of the money in an account is traceable to the fraud, keeps track of every legal deadline, and records every officer action in a tamper-evident log. The model only recommends; a human officer decides every hold.
+**FreezeDesk sits in the middle.** It finds likely mules early, explains *why*, holds only the money traced to the fraud, and keeps a provable record of every step. The model only recommends; a human officer decides every hold.
 
 ---
 
 <a id="results"></a>
 
-## 📊 Results at a glance
+## Results at a glance
 
 Every module is measured against the best published result or, where none exists, against how banks work today.
 
@@ -88,62 +89,59 @@ Raw outputs of every run: [`docs/results/`](docs/results)
 
 <a id="how"></a>
 
-## ⚙️ How it works
+## How it works
 
-```mermaid
-flowchart LR
-    subgraph DATA["1 · Data (8 GB laptop)"]
-        A[(RBIH NFPC<br/>13 tables<br/>~400M rows)] --> B[DuckDB<br/>32 account buckets]
-        B --> C[125 signals<br/>per account]
-    end
-    subgraph MODEL["2 · Model"]
-        C --> D[XGBoost + LightGBM<br/>+ guilt by association]
-        D --> E[Score 0-1<br/>+ top-3 SHAP reasons]
-    end
-    subgraph ACT["3 · Officer workbench"]
-        E --> F[Alert queue]
-        F --> G[Investigate<br/>money trail, rings]
-        G --> H[Hold Calculator<br/>lien on traced money]
-        H --> I[Clock Engine<br/>legal deadlines]
-    end
-    E --> J[[Scoring API<br/>bank systems]]
-    G & H & I --> K[(Hash-chained<br/>audit log)]
-```
+<img src="docs/img/how_it_works.gif" alt="The life of one case: score, explain, investigate, hold, deadlines, prove, on top of a data pipeline that runs on an 8 GB laptop" width="100%"/>
 
-1. **Preprocessing at scale.** DuckDB streams ~400 million transactions in chunks and splits them into 32 account buckets, so the full dataset runs on an **8 GB laptop**.
-2. **125 signals per account:** who the account deals with, how money flows through it (same-day pass-through), amount style (round amounts, amounts just under ₹50,000), timing (night activity, dormant-then-active), channels, cash and balance behaviour, KYC and profile, and **guilt by association** (do its counterparties also deal with known mules?), built out-of-fold so no account sees its own label.
-3. **Models.** XGBoost and LightGBM averaged into an ensemble, with class imbalance (2.8% mules) handled explicitly and early stopping on PR-AUC.
-4. **Explanations.** SHAP values turn every score into three plain-English reasons, such as *"Share of round amounts is 0.571: raised the score by +1.29"*.
+<details>
+<summary><b>Under the hood</b> (click to expand)</summary>
+
+<br/>
+
+| Stage | What happens |
+|---|---|
+| **Data at scale** | DuckDB streams ~400 million transactions in chunks and splits them into 32 account buckets, so the full dataset runs on an **8 GB laptop**. |
+| **125 signals per account** | who the account deals with, how money flows through it (same-day pass-through), amount style (round amounts, amounts just under ₹50,000), timing (night activity, dormant-then-active), channels, cash and balance behaviour, KYC and profile, and **guilt by association** (do its counterparties also deal with known mules?), built out-of-fold so no account sees its own label. |
+| **Models** | XGBoost and LightGBM averaged into an ensemble, with class imbalance (2.8% mules) handled explicitly and early stopping on PR-AUC. |
+| **Explanations** | SHAP values turn every score into three plain-English reasons, such as *"Share of round amounts is 0.571: raised the score by +1.29"*. |
 
 A plain-language walkthrough is in the [technical guide (PDF)](docs/FreezeDesk_Technical_Guide.pdf).
+
+</details>
 
 ---
 
 <a id="modules"></a>
 
-## 🧩 The modules
+## The console, section by section
 
-### 🖥️ Officer console
+A bank-style officer console with seven pages. Every clip below is recorded on the invented demo bank, so you can reproduce it with `python -m freezedesk.demo`.
 
-A formal, bank-style dashboard with seven pages in two sections: **Model** (overview, fairness) and **Operations** (alert queue, account investigation, ring investigation, holds and deadlines, audit log).
+### Overview: what the model catches
 
-- **Overview:** the model at the current threshold, who gets flagged, and what each threshold costs. Move the threshold slider and every number updates.
+Accounts flagged, mules caught, and innocent customers flagged at the current threshold. Move the threshold and every number and chart updates, so the trade-off is visible before anyone acts.
 
-<p align="center"><img src="docs/img/overview.png" width="80%" alt="Overview: who gets flagged and what each threshold costs"/></p>
+<img src="docs/clips/overview.gif" alt="Overview page: moving the threshold updates every number" width="100%"/>
 
-- **Fairness:** false alarms by gender, branch type, scheme and product.
+### Alert queue: riskiest first
 
-<p align="center"><img src="docs/img/case_investigation.png" width="85%" alt="Account investigation"/></p>
+Every account ranked by score, with its top reasons and case status. Filter to new cases nobody has labelled yet, tick many rows to escalate or clear them, or download PDF case reports as one zip.
 
-- **Alert queue:** ranked accounts with reasons and case status. Tick many rows to escalate, clear, open as cases, or download PDF case reports as one zip.
-- **Account investigation:** up to six cases open as tabs, each with a score gauge, reasons, weekly money flow, the money network, a two-step money trail to known mules, the officer's decision, and a one-page PDF case report.
-- **Hover any node** in the network for an account card; click it to open that account as a new case.
+<img src="docs/clips/queue.gif" alt="Alert queue" width="100%"/>
 
-<p align="center"><img src="docs/img/money_trail.png" width="55%" alt="Hover card on the money network"/></p>
+### Case investigation: why this account?
 
-- **Ring investigation:** gathers every account tied to a suspect through several small shared counterparties, and lets the officer act on the whole ring at once.
+Up to six cases open at once. Each shows the score, the three reasons behind it, its profile, and its money in and out week by week. Download a one-page PDF case report for the file.
 
-### 💰 Hold Calculator: freeze the stolen money, not the whole account
+<img src="docs/clips/case.gif" alt="Opening an account as a case" width="100%"/>
+
+### Money trail: who it deals with
+
+The direct money network (hover any account for its card, click to open it as a case) and a trail that follows the money two steps out to known mules. **Ring investigation** gathers every account tied to a suspect through small shared counterparties, so an officer can act on the whole ring at once.
+
+<img src="docs/clips/trail.gif" alt="Money network and two-step money trail" width="100%"/>
+
+### Hold Calculator: freeze the stolen money, not the whole account
 
 The officer ticks the disputed credits from the victim's complaint. FreezeDesk traces how much of that money is **still in the account** under four standard tracing rules, and proposes a lien for exactly that amount, as the MHA SOP of January 2026 asks.
 
@@ -154,11 +152,11 @@ The officer ticks the disputed credits from the victim's complaint. FreezeDesk t
 | Last in, first out | the newest money |
 | Pro-rata | a fair share of both, every time |
 
-<p align="center"><img src="docs/img/hold_calculator.png" width="80%" alt="Hold Calculator"/></p>
+<img src="docs/clips/hold.gif" alt="Hold Calculator: comparing tracing rules and placing a lien" width="100%"/>
 
 On 2,994 flagged accounts in the real data, a whole-account freeze locks **₹2,830 crore**. A lien on the traced money releases **₹648 crore** (victim first) to **₹1,100 crore** (FIFO or pro-rata) of innocent money. [Details](docs/results/holds_v4.txt)
 
-### ⏱️ Clock Engine: no deadline missed
+### Clock Engine: no deadline missed
 
 Every hold starts several clocks, read from a rules file ([`rules/india_holds_2026.json`](src/freezedesk/rules/india_holds_2026.json)) in which each rule cites its source and is marked as **law / SOP** or an **editable bank policy**:
 
@@ -167,17 +165,21 @@ Every hold starts several clocks, read from a rules file ([`rules/india_holds_20
 - keep the lien **within the disputed amount** (MHA SOP)
 - notify the customer, get a magistrate's order for police requests, review open holds (bank policy defaults)
 
-<p align="center"><img src="docs/img/holds_deadlines.png" width="85%" alt="Holds and deadlines"/></p>
+<img src="docs/clips/deadlines.gif" alt="Holds and deadlines" width="100%"/>
 
-### 🔗 Audit log: tamper-evident by design
+### Audit log: tamper-evident by design
 
-Every decision and hold action is one line in `audit_log.jsonl`, carrying the **SHA-256 hash of the line before it**. Change, delete or reorder any past entry and the chain breaks; `python -m freezedesk.audit verify` names the first broken entry.
+Every decision and hold action is one line in `audit_log.jsonl`, carrying the **SHA-256 hash of the line before it**. In the clip, an entry is edited directly in the file, and the console catches it at once. `python -m freezedesk.audit verify` does the same from the command line.
 
-<p align="center"><img src="docs/img/audit_log.png" width="85%" alt="Audit log"/></p>
+<img src="docs/clips/audit.gif" alt="Audit log catching an edited entry" width="100%"/>
 
-### ⚡ Scoring API: plug into core banking
+<a id="api"></a>
+
+### Scoring API: plug into core banking
 
 A FastAPI service that a bank's systems call to get a score, a risk band, the top 3 reasons and a lien amount.
+
+<img src="docs/clips/api.gif" alt="Calling the Scoring API" width="100%"/>
 
 | Endpoint | Returns |
 |---|---|
@@ -196,13 +198,13 @@ Optional API key (`FREEZEDESK_API_KEY`), every call logged, interactive docs at 
 
 [Full load-test output](docs/results/api_latency_v4.txt)
 
-<sub>Screenshots use synthetic test data. No real customer data appears in this repository.</sub>
+<sub>All clips use invented demo accounts. No real customer data appears in this repository.</sub>
 
 ---
 
 <a id="demo"></a>
 
-## 🎬 Try the demo (no download, about 2 minutes)
+## Try the demo (no download, about 2 minutes)
 
 ```bash
 git clone https://github.com/akshatkumark94-dotcom/Freezedesk.git
@@ -224,7 +226,7 @@ This invents a small bank of 5,000 accounts in the same file layout as the real 
 
 <a id="quickstart"></a>
 
-## 🚀 Quick start (real data)
+## Quick start (real data)
 
 ```bash
 git clone https://github.com/akshatkumark94-dotcom/Freezedesk.git
@@ -273,9 +275,69 @@ python -m freezedesk.api --tag v4
 
 ---
 
+<a id="faq"></a>
+
+## FAQ
+
+<details>
+<summary><b>Is this real bank data?</b></summary>
+
+<br/>The model results come from the RBIH NFPC dataset released by the Reserve Bank Innovation Hub: 160,153 real accounts and about 400 million transactions, with personal details masked. That data is not in this repository. The clips, screenshots and `python -m freezedesk.demo` use an invented bank instead, so anyone can try the console without the dataset.
+</details>
+
+<details>
+<summary><b>How does it compare with published results?</b></summary>
+
+<br/>On the same setup as the published benchmark ([arXiv 2610.21314](https://arxiv.org/abs/2610.21314)), FreezeDesk reaches PR-AUC 0.746 and F1 0.791, against 0.733 and 0.680 for the paper's best tree model. The paper's graph neural network (RelGNN) is still ahead at 0.860, and this README says so. The response side (Hold Calculator, Clock Engine, audit log) has no published equivalent, so it is measured against how banks work today.
+</details>
+
+<details>
+<summary><b>Why not just freeze the whole account?</b></summary>
+
+<br/>Because most of the money in a flagged account is often not stolen: salary, savings, a family member's transfer. India's MHA SOP of January 2026 asks banks to hold only the disputed amount, and High Courts have criticised blanket debit freezes on police requests. On the real data, a lien on the traced money releases 23% to 39% of what a whole-account freeze would lock.
+</details>
+
+<details>
+<summary><b>Does the model decide who gets frozen?</b></summary>
+
+<br/>No. The model only ranks and explains. An officer reviews each case, chooses a tracing rule and places any hold, and every action is recorded with the officer's name in the audit log.
+</details>
+
+<details>
+<summary><b>How do you know the score isn't cheating?</b></summary>
+
+<br/>Columns written after an investigation (freeze dates, flag date, alert reason) are removed. A strict fair-cutoff mode judges every account only on data from before its decision date (PR-AUC 0.724). Network signals are built out-of-fold, label-shuffle tests drop scores to the base rate, and experiments that did not help are reported too. See [Honesty checks](#honesty).
+</details>
+
+<details>
+<summary><b>Is it fair to different customers?</b></summary>
+
+<br/>Every run reports false alarms by gender, branch type, scheme and product, and the console has a Fairness page. Gender is never a model input; it is used only to check fairness. Name, phone and address are never used.
+</details>
+
+<details>
+<summary><b>Do I need a powerful machine?</b></summary>
+
+<br/>No. The full 400-million-row pipeline runs on an 8 GB laptop in about 20 to 45 minutes, using about 3 GB of RAM. The demo runs in about two minutes.
+</details>
+
+<details>
+<summary><b>Could a bank actually use this?</b></summary>
+
+<br/>It is a research and portfolio project, not a production system. The Scoring API shows how it would plug into core banking, and the hold rules cite their sources. Real use would need the bank's own data, model-risk review, a legal check of the rules, and human sign-off on every action.
+</details>
+
+<details>
+<summary><b>What doesn't it do yet?</b></summary>
+
+<br/>It does not read each transaction as a sequence (the likely reason the graph model scores higher), it has no login or roles yet, and there is no hosted demo yet. CashOut Guard, which would spot mules about to withdraw the money, is planned. See [What's next](#next).
+</details>
+
+---
+
 <a id="honesty"></a>
 
-## 🔍 Honesty checks
+## Honesty checks
 
 A fraud model that looks good by cheating is worse than useless. These guards are built in:
 
@@ -293,7 +355,7 @@ A fraud model that looks good by cheating is worse than useless. These guards ar
 
 ---
 
-## 🗂️ Project structure
+## Project structure
 
 ```
 Freezedesk/
@@ -322,7 +384,9 @@ Freezedesk/
 
 ---
 
-## 🛣️ What's next
+<a id="next"></a>
+
+## What's next
 
 - [x] Real-data pipeline that fits in 8 GB RAM
 - [x] Involvement Score that beats the published tree-model benchmark
@@ -336,7 +400,9 @@ Freezedesk/
 
 ---
 
-## 📜 Data and responsible use
+<a id="data"></a>
+
+## Data and responsible use
 
 - **Dataset:** [RBIH NFPC Phase 2 on Kaggle](https://www.kaggle.com/datasets/abhyudayrbih/rbih-nfpc-phase-2), released by the Reserve Bank Innovation Hub. The data is **not** in this repository; download it yourself and follow its terms.
 - Personal fields (name, phone, address) are never model inputs, and gender is used only to check fairness.
@@ -345,6 +411,6 @@ Freezedesk/
 
 ---
 
-## 📄 License
+## License
 
 [MIT](LICENSE) © 2026 Akshat Kumar. The RBIH NFPC dataset has its own terms and is not covered by this license.
