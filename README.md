@@ -1,5 +1,6 @@
 <img src="docs/img/banner.png" alt="FreezeDesk: catch the mule, freeze only the stolen money, prove every step" width="100%"/>
 
+[![Tests](https://github.com/akshatkumark94-dotcom/Freezedesk/actions/workflows/tests.yml/badge.svg)](https://github.com/akshatkumark94-dotcom/Freezedesk/actions/workflows/tests.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](#quickstart)
 [![Real bank data](https://img.shields.io/badge/data-RBIH%20NFPC%20real%20bank%20data-2F7D4F)](#data)
 [![PR-AUC](https://img.shields.io/badge/PR--AUC-0.746-1F3A5F)](#results)
