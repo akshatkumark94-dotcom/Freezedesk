@@ -1,5 +1,6 @@
 <img src="docs/img/banner.png" alt="FreezeDesk: catch the mule, freeze only the stolen money, prove every step" width="100%"/>
 
+[![Live demo](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://freezedesk.streamlit.app/)
 [![Tests](https://github.com/akshatkumark94-dotcom/Freezedesk/actions/workflows/tests.yml/badge.svg)](https://github.com/akshatkumark94-dotcom/Freezedesk/actions/workflows/tests.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](#quickstart)
 [![Real bank data](https://img.shields.io/badge/data-RBIH%20NFPC%20real%20bank%20data-2F7D4F)](#data)
@@ -10,7 +11,9 @@
 
 **FreezeDesk** is an end-to-end workbench for catching money-mule accounts in Indian banks and responding fairly. It scores every account, explains each score in plain English, works out how much of the balance is really stolen money, tracks every legal deadline on a hold, and records each officer action in a log that cannot be quietly edited. It was built and tested on the RBIH NFPC dataset: 160,153 real bank accounts and about 400 million transactions.
 
-> **Try it in two minutes, no download:**
+> **[Open the live demo](https://freezedesk.streamlit.app/)** in your browser, nothing to install. It runs on an invented bank.
+>
+> **Or run it yourself in two minutes, no data download:**
 > ```bash
 > git clone https://github.com/akshatkumark94-dotcom/Freezedesk.git && cd Freezedesk
 > pip install -r requirements.txt
@@ -331,7 +334,7 @@ python -m freezedesk.api --tag v4
 <details>
 <summary><b>What doesn't it do yet?</b></summary>
 
-<br/>It does not read each transaction as a sequence (the likely reason the graph model scores higher), it has no login or roles yet, and there is no hosted demo yet. CashOut Guard, which would spot mules about to withdraw the money, is planned. See [What's next](#next).
+<br/>It does not read each transaction as a sequence (the likely reason the graph model scores higher), and it has no login or roles yet. CashOut Guard, which would spot mules about to withdraw the money, is planned. See [What's next](#next).
 </details>
 
 ---
@@ -395,7 +398,7 @@ Freezedesk/
 - [x] Hold Calculator, Clock Engine and hash-chained audit log
 - [x] Scoring API under 50 ms
 - [x] One-command demo mode on invented data
-- [ ] Hosted public demo
+- [x] Hosted public demo: [freezedesk.streamlit.app](https://freezedesk.streamlit.app/)
 - [ ] CashOut Guard: spot accounts about to cash out, before the money leaves
 - [ ] Transaction-sequence model to close the gap to the paper's graph model
 
