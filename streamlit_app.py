@@ -1,12 +1,16 @@
 """Hosted demo entry point (Streamlit Community Cloud).
 
-On first start it invents a bank (python -m freezedesk.demo --no-launch), adds a few sample holds so every
-page has something to show, then runs the normal officer console on that demo build.
+The free cloud plan throttles heavy CPU, so the invented bank is prebuilt and committed in hosted_demo/
+(scores, signals and console tables; about 19 MB). On start this file copies it into data/, adds a few
+sample holds dated relative to today, and runs the normal officer console. Nothing is trained on the server.
 Everything here is invented data; nothing comes from the real RBIH dataset.
+
+Rebuild the bundle after changing the demo or the model:
+    python -m freezedesk.demo --no-launch && python streamlit_app.py --bundle
 """
 import os
 import runpy
-import subprocess
+import shutil
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -56,29 +60,42 @@ def seed_holds():
                      {"hold_id": h["hold_id"], "amount": amt, "basis": basis})
 
 
+BUNDLE = Path("hosted_demo")
+PROC_FILES = ["assoc_demo.parquet", "features_demo.parquet", "features_demo_pairs.parquet",
+              "oof_predictions_demo.parquet", "scores_demo.parquet"]
+REPORT_FILES = ["metrics_demo.json", "shap_importance_demo.csv"]
+
+
+def make_bundle():
+    """Copy a local demo build into hosted_demo/ (run on your own computer, then commit)."""
+    shutil.rmtree(BUNDLE, ignore_errors=True)
+    shutil.copytree(PROC / "dash_demo", BUNDLE / "processed" / "dash_demo", ignore=shutil.ignore_patterns(".*"))
+    (BUNDLE / "reports").mkdir(parents=True)
+    for f in PROC_FILES:
+        shutil.copy2(PROC / f, BUNDLE / "processed" / f)
+    for f in REPORT_FILES:
+        shutil.copy2(Path("reports") / f, BUNDLE / "reports" / f)
+    print(f"Bundle written to {BUNDLE}/")
+
+
 @st.cache_resource(show_spinner=False)
-def build():
-    """Runs once per server start; visitors arriving meanwhile wait on the same build."""
+def install():
+    """Runs once per server start: copy the prebuilt bundle into place and seed sample holds."""
     if READY.exists():
         return True
-    env = {**os.environ, "PYTHONPATH": str(ROOT / "src") + os.pathsep + os.environ.get("PYTHONPATH", "")}
-    subprocess.run([sys.executable, "-m", "freezedesk.demo", "--no-launch"], check=True, env=env, cwd=ROOT)
+    shutil.copytree(BUNDLE / "processed", PROC, dirs_exist_ok=True)
+    shutil.copytree(BUNDLE / "reports", Path("reports"), dirs_exist_ok=True)
+    for f in ("holds.csv", "audit_log.jsonl"):
+        (PROC / f).unlink(missing_ok=True)
     seed_holds()
     READY.touch()
     return True
 
 
-if not READY.exists():
-    st.set_page_config(page_title="FreezeDesk demo", page_icon=":material/account_balance:", layout="centered")
-    st.title("FreezeDesk")
-    st.write("Setting up the demo bank for this server: inventing 5,000 accounts, building their signals, "
-             "training the models and preparing the console. This happens once after the app wakes up and "
-             "takes about two to three minutes.")
-    st.caption("Every account here is invented. Scores on this demo say nothing about real-data performance; "
-               "see the README for the results on the real RBIH dataset.")
-    with st.spinner("Building the demo bank..."):
-        build()
-    st.rerun()
+if __name__ == "__main__" and "--bundle" in sys.argv and not st.runtime.exists():
+    make_bundle()
+    sys.exit()
 
+install()
 sys.argv = [sys.argv[0], "--tag", "demo", "--raw", RAW.as_posix(), "--processed", PROC.as_posix(), "--org", ORG]
 runpy.run_path(str(ROOT / "src" / "freezedesk" / "dashboard" / "app.py"), run_name="__main__")
